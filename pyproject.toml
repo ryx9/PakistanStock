@@ -1,0 +1,27 @@
+[project]
+name = "pakistan-stock"
+version = "0.1.0"
+description = "Local-first Pakistan Stock Exchange market data and analysis"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "pandas>=2.2",
+    "plotly>=5.24",
+    "psxdata",
+    "python-dotenv>=1.0",
+    "requests>=2.32",
+    "streamlit>=1.40",
+]
+
+[dependency-groups]
+dev = ["pytest>=8.3"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+
+[tool.uv]
+package = false
+
+[tool.uv.sources]
+psxdata = { url = "https://github.com/psxdata/psxdata/archive/cd0acdedccfd74e3bfa71212626c190abab8037d.tar.gz" }
