@@ -1,0 +1,1393 @@
+from __future__ import annotations
+
+import math
+import os
+from contextlib import asynccontextmanager
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pandas as pd
+from fastapi import FastAPI, HTTPException, Query
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from pakistan_stock.analysis import add_indicators, summarize
+from pakistan_stock.database import (
+    DEFAULT_DB_PATH,
+    initialize,
+    load_coverage,
+    load_latest_debt_market_snapshot,
+    load_latest_market_snapshot,
+    load_market_breadth,
+    load_prices,
+    load_sync_failures,
+    load_sync_runs,
+    load_symbol_range_performance,
+    save_market_snapshot,
+    search_instruments,
+)
+from pakistan_stock.llm import GroqAnalyzer
+from pakistan_stock.market_data import PSXDataProvider
+from pakistan_stock.reports import build_weighted_index, correlation_matrix
+from pakistan_stock.sync_daemon import (
+    acquire_sync_lock,
+    request_market_snapshot_refresh,
+)
+
+RANGE_OPTIONS = ["1D", "5D", "1M", "3M", "6M", "YTD", "1Y", "3Y", "5Y", "Max", "Custom"]
+RANGE_DAYS = {"1M": 30, "3M": 91, "6M": 183, "1Y": 365, "3Y": 1095, "5Y": 1826}
+
+FRONTEND_DIST = Path(__file__).resolve().parent.parent / "frontend" / "dist"
+
+
+def _db_path() -> Path:
+    return Path(os.getenv("PSX_DB_PATH", str(DEFAULT_DB_PATH)))
+
+
+def _finite(value: object) -> float | None:
+    try:
+        numeric = float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+    if math.isnan(numeric) or math.isinf(numeric):
+        return None
+    return numeric
+
+
+def _clean_value(value: object) -> Any:
+    if value is None or value is pd.NA:
+        return None
+    if isinstance(value, pd.Timestamp):
+        if pd.isna(value):
+            return None
+        return value.date().isoformat() if value.hour == 0 and value.minute == 0 and value.second == 0 else value.isoformat()
+    if isinstance(value, (date, datetime)):
+        return value.isoformat()
+    if isinstance(value, (np.bool_, bool)):
+        return bool(value)
+    if isinstance(value, (np.integer, int)):
+        return int(value)
+    if isinstance(value, (np.floating, float)):
+        num = float(value)
+        return None if (math.isnan(num) or math.isinf(num)) else num
+    try:
+        if pd.isna(value):  # type: ignore[arg-type]
+            return None
+    except (TypeError, ValueError):
+        pass
+    if hasattr(value, "item"):
+        return _clean_value(value.item())
+    return value
+
+
+def _frame_records(frame: pd.DataFrame) -> list[dict[str, Any]]:
+    if frame.empty:
+        return []
+    records = frame.to_dict("records")
+    return [{str(k): _clean_value(v) for k, v in row.items()} for row in records]
+
+
+def _snapshot_timestamp(frame: pd.DataFrame) -> pd.Timestamp | None:
+    if frame.empty or "_retrieved_at" not in frame:
+        return None
+    try:
+        return pd.to_datetime(frame["_retrieved_at"].iloc[0], utc=True)
+    except (TypeError, ValueError):
+        return None
+
+
+def _freshness_info(frame: pd.DataFrame) -> dict[str, Any]:
+    observed = _snapshot_timestamp(frame)
+    if observed is None:
+        return {
+            "label": "No market snapshot",
+            "observed_at": None,
+            "age_minutes": None,
+            "is_today": False,
+        }
+    local = observed.tz_convert("Asia/Karachi")
+    age = max(0, int((pd.Timestamp.now(tz="UTC") - observed).total_seconds() // 60))
+    is_today = bool(local.date() == pd.Timestamp.now(tz="Asia/Karachi").date())
+    tag = "today" if is_today else "last available"
+    return {
+        "label": f"{tag} · {local:%Y-%m-%d %H:%M} PKT · {age}m ago",
+        "observed_at": observed.isoformat(),
+        "local_label": f"{local:%Y-%m-%d %H:%M} PKT",
+        "age_minutes": age,
+        "is_today": is_today,
+    }
+
+
+def _worker_alive() -> bool:
+    pid_file = _db_path().parent / "psx-sync.pid"
+    try:
+        os.kill(int(pid_file.read_text(encoding="utf-8").strip()), 0)
+    except (OSError, ValueError):
+        return False
+    return True
+
+
+def _range_bounds(
+    preset: str,
+    custom_start: str | None,
+    custom_end: str | None,
+    first_date: str | None,
+) -> tuple[str, str]:
+    today = date.today()
+    if preset == "Max":
+        return first_date or "1990-01-01", today.isoformat()
+    if preset == "YTD":
+        return date(today.year, 1, 1).isoformat(), today.isoformat()
+    if preset == "Custom":
+        try:
+            left = date.fromisoformat(custom_start) if custom_start else today - timedelta(days=90)
+            right = date.fromisoformat(custom_end) if custom_end else today
+            return min(left, right).isoformat(), max(left, right).isoformat()
+        except ValueError:
+            return (today - timedelta(days=90)).isoformat(), today.isoformat()
+    if preset == "1D":
+        return today.isoformat(), today.isoformat()
+    if preset == "5D":
+        return (today - timedelta(days=7)).isoformat(), today.isoformat()
+    days = RANGE_DAYS.get(preset, 365)
+    return (today - timedelta(days=days)).isoformat(), today.isoformat()
+
+
+def _universe_symbols(
+    market: pd.DataFrame,
+    coverage: pd.DataFrame,
+    universe: str = "All PSX equities",
+    compare_symbols: list[str] | None = None,
+) -> list[str]:
+    if market.empty:
+        return []
+    board = market
+    if universe == "Active today" and "traded_today" in board:
+        board = board[board["traded_today"].fillna(False).astype(bool)]
+    equity_symbols = (
+        set(coverage.loc[coverage["is_debt"] == 0, "symbol"].astype(str))
+        if not coverage.empty
+        else set(board["symbol"].astype(str))
+    )
+    if universe == "Compare tray":
+        tray = set(s.strip().upper() for s in (compare_symbols or []) if s.strip())
+        equity_symbols.intersection_update(tray)
+    return [symbol for symbol in board["symbol"].astype(str).tolist() if symbol in equity_symbols]
+
+
+def _period_performance(
+    market: pd.DataFrame,
+    symbols: list[str],
+    preset: str,
+    start: str,
+    end: str,
+) -> pd.DataFrame:
+    if not symbols:
+        return pd.DataFrame(columns=["symbol", "period_return_pct"])
+    if preset == "1D":
+        values = market.loc[market["symbol"].astype(str).isin(symbols), ["symbol", "change_pct"]].copy()
+        values["period_return_pct"] = pd.to_numeric(values["change_pct"], errors="coerce")
+        return values[["symbol", "period_return_pct"]]
+    perf = load_symbol_range_performance(symbols, start, end, db_path=_db_path())
+    return perf[["symbol", "change_pct"]].rename(columns={"change_pct": "period_return_pct"})
+
+
+def _performance_board(
+    market: pd.DataFrame,
+    symbols: list[str],
+    preset: str,
+    start: str,
+    end: str,
+) -> pd.DataFrame:
+    if market.empty:
+        return market.copy()
+    board = market[market["symbol"].astype(str).isin(symbols)].copy()
+    period = _period_performance(market, symbols, preset, start, end)
+    return board.merge(period, on="symbol", how="left")
+
+
+def _price_ranges(symbols: list[str], end: str) -> pd.DataFrame:
+    if not symbols:
+        return pd.DataFrame(
+            columns=["symbol", "latest_close", "52w_high", "52w_low", "distance_from_high_pct", "distance_from_low_pct"]
+        )
+    begin = (date.fromisoformat(end) - timedelta(days=450)).isoformat()
+    history = load_prices(symbols, begin, end, db_path=_db_path())
+    if history.empty:
+        return pd.DataFrame(
+            columns=["symbol", "latest_close", "52w_high", "52w_low", "distance_from_high_pct", "distance_from_low_pct"]
+        )
+    history = history.sort_values(["symbol", "date"]).groupby("symbol", group_keys=False).tail(252)
+    high_col = "high" if "high" in history else "close"
+    low_col = "low" if "low" in history else "close"
+    result = (
+        history.groupby("symbol", as_index=False)
+        .agg(
+            latest_close=("close", "last"),
+            **{"52w_high": (high_col, "max"), "52w_low": (low_col, "min")},
+        )
+    )
+    result["distance_from_high_pct"] = (result["latest_close"] / result["52w_high"] - 1) * 100
+    result["distance_from_low_pct"] = (result["latest_close"] / result["52w_low"] - 1) * 100
+    return result
+
+
+def _sector_names(market: pd.DataFrame) -> list[str]:
+    if market.empty or "sector_name" not in market:
+        return []
+    return sorted(market["sector_name"].dropna().astype(str).unique())
+
+
+def _sector_symbols(market: pd.DataFrame, sector: str) -> list[str]:
+    if market.empty or "sector_name" not in market:
+        return []
+    return market.loc[market["sector_name"].astype(str) == sector, "symbol"].astype(str).tolist()
+
+
+def _weighted_snapshot_return(frame: pd.DataFrame) -> float | None:
+    if frame.empty or not {"change_pct", "market_cap"}.issubset(frame.columns):
+        return None
+    changes = pd.to_numeric(frame["change_pct"], errors="coerce")
+    weights = pd.to_numeric(frame["market_cap"], errors="coerce").clip(lower=0)
+    valid = changes.notna() & weights.notna()
+    if not valid.any():
+        return None
+    if weights[valid].sum() <= 0:
+        return _finite(changes[valid].mean())
+    return _finite(np.average(changes[valid], weights=weights[valid]))
+
+
+def _return_since_index(index: pd.DataFrame, cutoff: date) -> float | None:
+    if index.empty:
+        return None
+    available = index[index["date"].dt.date >= cutoff]
+    if len(available) < 2:
+        return None
+    first = _finite(available.iloc[0]["index"])
+    last = _finite(available.iloc[-1]["index"])
+    if first is None or last is None or first == 0:
+        return None
+    return (last / first - 1) * 100
+
+
+def _price_return_since(prices: pd.DataFrame, cutoff: date) -> float | None:
+    if prices.empty:
+        return None
+    available = prices[prices["date"].dt.date >= cutoff].sort_values("date")
+    if len(available) < 2:
+        return None
+    first = _finite(available.iloc[0]["close"])
+    last = _finite(available.iloc[-1]["close"])
+    if first is None or last is None or first == 0:
+        return None
+    return (last / first - 1) * 100
+
+
+def _enrich_company_indicators(history: pd.DataFrame) -> pd.DataFrame:
+    frame = add_indicators(history)
+    if frame.empty:
+        return frame
+    frame["ema_20"] = frame["close"].ewm(span=20, adjust=False).mean()
+    frame["bb_mid"] = frame["close"].rolling(20, min_periods=1).mean()
+    bb_std = frame["close"].rolling(20, min_periods=1).std().fillna(0)
+    frame["bb_high"] = frame["bb_mid"] + 2 * bb_std
+    frame["bb_low"] = frame["bb_mid"] - 2 * bb_std
+    low14 = frame["low"].rolling(14, min_periods=1).min() if "low" in frame else frame["close"].rolling(14, min_periods=1).min()
+    high14 = frame["high"].rolling(14, min_periods=1).max() if "high" in frame else frame["close"].rolling(14, min_periods=1).max()
+    frame["stochastic"] = (frame["close"] - low14).div((high14 - low14).replace(0, np.nan)).mul(100)
+    frame["volume_avg20"] = (
+        frame["volume"].rolling(20, min_periods=1).mean()
+        if "volume" in frame
+        else pd.Series(index=frame.index, dtype=float)
+    )
+    return frame
+
+
+def _attach_names(frame: pd.DataFrame, coverage: pd.DataFrame) -> pd.DataFrame:
+    if frame.empty or coverage.empty or "name" in frame.columns:
+        return frame
+    return frame.merge(coverage[["symbol", "name"]], on="symbol", how="left")
+
+
+@asynccontextmanager
+async def _lifespan(_: FastAPI):
+    initialize(_db_path())
+    yield
+
+
+app = FastAPI(title="Pakistan Stock Exchange Analyzer API", version="1.0.0", lifespan=_lifespan)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+class AnalyzeRequest(BaseModel):
+    question: str = "Summarize trend, momentum, and notable caveats."
+    range: str = "1Y"
+    start: str | None = None
+    end: str | None = None
+
+
+@app.get("/api/health")
+def get_health() -> dict[str, Any]:
+    db = _db_path()
+    initialize(db)
+    market = load_latest_market_snapshot(db)
+    coverage = load_coverage(db)
+    earliest = coverage["first_date"].dropna().min() if not coverage.empty else None
+    latest = coverage["latest_date"].dropna().max() if not coverage.empty else None
+    return {
+        "ok": True,
+        "worker_alive": _worker_alive(),
+        "freshness": _freshness_info(market),
+        "earliest_date": _clean_value(earliest),
+        "latest_date": _clean_value(latest),
+        "sectors": _sector_names(market),
+        "instrument_count": int(len(coverage)),
+        "snapshot_count": int(len(market)),
+    }
+
+
+@app.get("/api/catalog")
+def get_catalog(
+    q: str = "",
+    equities_only: bool = True,
+    limit: int = Query(default=2000, ge=1, le=5000),
+) -> dict[str, Any]:
+    db = _db_path()
+    catalog = search_instruments(q, db_path=db)
+    coverage = load_coverage(db)
+    if not catalog.empty and not coverage.empty:
+        catalog = catalog.merge(coverage[["symbol", "is_debt", "is_etf", "is_gem"]], on="symbol", how="left")
+        for col in ("is_debt", "is_etf", "is_gem"):
+            catalog[col] = catalog[col].fillna(0).astype(int)
+    else:
+        for col in ("is_debt", "is_etf", "is_gem"):
+            catalog[col] = pd.Series(dtype=int)
+    if equities_only and not catalog.empty:
+        catalog = catalog[catalog["is_debt"] == 0]
+    if limit:
+        catalog = catalog.head(limit)
+    return {"items": _frame_records(catalog)}
+
+
+@app.post("/api/snapshot/refresh")
+def post_snapshot_refresh() -> dict[str, Any]:
+    db = _db_path()
+    requested_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    try:
+        if _worker_alive():
+            request_market_snapshot_refresh(db)
+            return {"status": "queued", "requested_at": requested_at}
+        with acquire_sync_lock(db):
+            count = save_market_snapshot(PSXDataProvider().market_snapshot(), db_path=db)
+        market = load_latest_market_snapshot(db)
+        return {
+            "status": "complete",
+            "rows": count,
+            "freshness": _freshness_info(market),
+        }
+    except RuntimeError as error:
+        if "already running" in str(error):
+            request_market_snapshot_refresh(db)
+            return {"status": "queued", "requested_at": requested_at}
+        raise HTTPException(status_code=500, detail=str(error)) from error
+    except Exception as error:
+        raise HTTPException(status_code=500, detail=str(error)) from error
+
+
+@app.get("/api/snapshot/refresh-status")
+def get_snapshot_refresh_status(requested_at: str) -> dict[str, Any]:
+    db = _db_path()
+    snapshot = load_latest_market_snapshot(db)
+    latest = _snapshot_timestamp(snapshot)
+    try:
+        requested = pd.to_datetime(requested_at, utc=True)
+    except (TypeError, ValueError) as error:
+        raise HTTPException(status_code=400, detail="Invalid requested_at timestamp") from error
+    if latest is not None and latest >= requested:
+        return {"status": "complete", "freshness": _freshness_info(snapshot)}
+    return {"status": "queued", "freshness": _freshness_info(snapshot)}
+
+
+@app.get("/api/overview")
+def get_overview(
+    universe: str = "All PSX equities",
+    compare_symbols: str = "",
+    range: str = "1D",
+    start: str | None = None,
+    end: str | None = None,
+    selected_day: str | None = None,
+    breadth_filter: str = "All stocks",
+    sector_metric: str = "Average return (%)",
+    include_advanced: bool = False,
+    include_52w: bool = False,
+) -> dict[str, Any]:
+    db = _db_path()
+    market = load_latest_market_snapshot(db)
+    coverage = load_coverage(db)
+    freshness = _freshness_info(market)
+    earliest = _clean_value(coverage["first_date"].dropna().min()) if not coverage.empty else None
+    range_start, range_end = _range_bounds(range, start, end, earliest)
+
+    if market.empty:
+        return {
+            "freshness": freshness,
+            "range": range,
+            "range_start": range_start,
+            "range_end": range_end,
+            "empty": True,
+        }
+
+    compare_list = [s.strip().upper() for s in compare_symbols.split(",") if s.strip()]
+    symbols = _universe_symbols(market, coverage, universe, compare_list)
+    if not symbols:
+        return {
+            "freshness": freshness,
+            "range": range,
+            "range_start": range_start,
+            "range_end": range_end,
+            "empty": True,
+            "empty_reason": "The selected universe has no symbols; choose another universe or add stocks to Compare.",
+        }
+
+    board = _performance_board(market, symbols, range, range_start, range_end)
+    board = _attach_names(board, coverage)
+    board["period_return_pct"] = pd.to_numeric(board["period_return_pct"], errors="coerce")
+
+    active_day: str | None = None
+    if range != "1D" and selected_day:
+        try:
+            day_obj = date.fromisoformat(selected_day[:10])
+            active_day = day_obj.isoformat()
+            selected_start = (day_obj - timedelta(days=10)).isoformat()
+            selected_prices = load_prices(symbols, selected_start, active_day, db_path=db)
+            if not selected_prices.empty:
+                selected_prices = selected_prices.sort_values(["symbol", "date"])
+                selected_prices["period_return_pct"] = (
+                    selected_prices.groupby("symbol")["close"].pct_change() * 100
+                )
+                day_returns = selected_prices[selected_prices["date"].dt.date == day_obj][
+                    ["symbol", "period_return_pct"]
+                ]
+                board = board.drop(columns=["period_return_pct"]).merge(day_returns, on="symbol", how="left")
+        except ValueError:
+            active_day = None
+
+    if range == "1D" and "traded_today" in board:
+        active = board[board["traded_today"].fillna(False).astype(bool)].copy()
+    else:
+        active = board.copy()
+    active = active[active["period_return_pct"].notna()].copy()
+
+    filtered = active
+    if breadth_filter == "Advancers":
+        filtered = active[active["period_return_pct"] > 0]
+    elif breadth_filter == "Decliners":
+        filtered = active[active["period_return_pct"] < 0]
+    elif breadth_filter == "Unchanged":
+        filtered = active[active["period_return_pct"] == 0]
+
+    up = int((active["period_return_pct"] > 0).sum())
+    down = int((active["period_return_pct"] < 0).sum())
+    flat = int((active["period_return_pct"] == 0).sum())
+    tracked = int((coverage["is_debt"] == 0).sum()) if not coverage.empty else 0
+    has_history = int(((coverage["is_debt"] == 0) & (coverage["sessions"] > 0)).sum()) if not coverage.empty else 0
+
+    breadth_history: list[dict[str, Any]] = []
+    if range != "1D":
+        bh = load_market_breadth(symbols, range_start, range_end, db_path=db)
+        if not bh.empty:
+            bh["advance_decline"] = bh["advancers"] - bh["decliners"]
+            bh["up_down_volume_ratio"] = bh["up_volume"].div(bh["down_volume"].replace(0, pd.NA))
+            bh["cumulative_ad"] = bh["advance_decline"].cumsum()
+            breadth_history = _frame_records(bh)
+
+    sector_frame = filtered.copy()
+    if "sector_name" not in sector_frame:
+        sector_frame["sector_name"] = "Unclassified"
+    sector_frame["sector_name"] = sector_frame["sector_name"].fillna("Unclassified").astype(str)
+    if sector_metric == "Market capitalization":
+        sector_frame["metric_value"] = pd.to_numeric(sector_frame["market_cap"], errors="coerce")
+        sector_agg = sector_frame.groupby("sector_name", as_index=False).agg(
+            metric_value=("metric_value", "sum"), constituents=("symbol", "nunique")
+        )
+    elif sector_metric == "30-day average volume":
+        sector_frame["metric_value"] = pd.to_numeric(sector_frame["volume_avg_30d"], errors="coerce")
+        sector_agg = sector_frame.groupby("sector_name", as_index=False).agg(
+            metric_value=("metric_value", "sum"), constituents=("symbol", "nunique")
+        )
+    elif sector_metric == "Estimated traded value (PKR)":
+        sector_frame["metric_value"] = (
+            pd.to_numeric(sector_frame["price"], errors="coerce")
+            * pd.to_numeric(sector_frame["volume_avg_30d"], errors="coerce")
+        )
+        sector_agg = sector_frame.groupby("sector_name", as_index=False).agg(
+            metric_value=("metric_value", "sum"), constituents=("symbol", "nunique")
+        )
+    elif sector_metric == "Advancing share (%)":
+        sector_frame["is_up"] = sector_frame["period_return_pct"] > 0
+        sector_agg = sector_frame.groupby("sector_name", as_index=False).agg(
+            metric_value=("is_up", "mean"), constituents=("symbol", "nunique")
+        )
+        sector_agg["metric_value"] *= 100
+    else:
+        sector_agg = sector_frame.groupby("sector_name", as_index=False).agg(
+            metric_value=("period_return_pct", "mean"), constituents=("symbol", "nunique")
+        )
+    sector_agg = sector_agg.sort_values("metric_value", ascending=False)
+
+    map_frame = active.copy()
+    map_frame["sector_name"] = map_frame["sector_name"].fillna("Unclassified").astype(str)
+    map_frame["market_cap"] = pd.to_numeric(map_frame["market_cap"], errors="coerce").fillna(0)
+    map_frame = map_frame[map_frame["market_cap"] > 0]
+    map_cols = [c for c in ["symbol", "name", "sector_name", "price", "period_return_pct", "market_cap"] if c in map_frame]
+
+    if range == "1D":
+        caps = pd.to_numeric(active["market_cap"], errors="coerce").fillna(0)
+        returns = active["period_return_pct"].fillna(0)
+        cap_return = float(np.average(returns, weights=caps)) if caps.sum() else (float(returns.mean()) if not returns.empty else None)
+        equal_return = float(returns.mean()) if not returns.empty else None
+        internals: dict[str, Any] = {
+            "mode": "1d",
+            "cap_weighted_return": _clean_value(cap_return),
+            "equal_weighted_return": _clean_value(equal_return),
+        }
+    else:
+        index_symbols = market.sort_values("market_cap", ascending=False)["symbol"].astype(str).head(80).tolist()
+        index_prices = load_prices(index_symbols, range_start, range_end, db_path=db)
+        cap_map = market.set_index("symbol")["market_cap"].to_dict() if "market_cap" in market else {}
+        equal = build_weighted_index(index_prices, weighting="equal")
+        cap = build_weighted_index(index_prices, cap_map, weighting="cap")
+        merged_idx = pd.DataFrame()
+        if not equal.empty and not cap.empty:
+            merged_idx = equal[["date", "return_pct"]].rename(columns={"return_pct": "equal_return_pct"}).merge(
+                cap[["date", "return_pct"]].rename(columns={"return_pct": "cap_return_pct"}),
+                on="date",
+                how="outer",
+            )
+        internals = {
+            "mode": "series",
+            "series": _frame_records(merged_idx),
+        }
+
+    advanced: dict[str, Any] | None = None
+    if include_advanced and not active.empty:
+        adv_frame = active.copy()
+        adv_frame["estimated_value_30d"] = (
+            pd.to_numeric(adv_frame["price"], errors="coerce")
+            * pd.to_numeric(adv_frame["volume_avg_30d"], errors="coerce")
+        )
+        most_active = adv_frame.sort_values("estimated_value_30d", ascending=False).head(50)
+        vol_symbols = adv_frame["symbol"].astype(str).tolist()
+        vol_start = (date.fromisoformat(range_end) - timedelta(days=370)).isoformat()
+        vol_prices = load_prices(vol_symbols, vol_start, range_end, db_path=db)
+        highest_volatility_records: list[dict[str, Any]] = []
+        if not vol_prices.empty:
+            vol_sorted = vol_prices.sort_values(["symbol", "date"])
+            vol_sorted["ret"] = vol_sorted.groupby("symbol")["close"].pct_change()
+            volatility = (
+                vol_sorted.groupby("symbol")["ret"]
+                .std()
+                .mul(np.sqrt(252) * 100)
+                .rename("annualized_volatility_pct")
+                .reset_index()
+            )
+            vol_table = adv_frame.merge(volatility, on="symbol", how="left").sort_values(
+                "annualized_volatility_pct", ascending=False
+            ).head(25)
+            highest_volatility_records = _frame_records(vol_table)
+        advanced = {
+            "most_active": _frame_records(most_active),
+            "highest_volatility": highest_volatility_records,
+        }
+
+    extremes_52w: dict[str, Any] | None = None
+    if include_52w:
+        ranges = _price_ranges(symbols, range_end)
+        if not ranges.empty:
+            with_ranges = active.merge(ranges, on="symbol", how="left")
+            highs = with_ranges[with_ranges["distance_from_high_pct"] >= -0.5].sort_values(
+                "distance_from_high_pct", ascending=False
+            ).head(25)
+            lows = with_ranges[with_ranges["distance_from_low_pct"] <= 0.5].sort_values(
+                "distance_from_low_pct"
+            ).head(25)
+            extremes_52w = {
+                "highs": _frame_records(highs),
+                "lows": _frame_records(lows),
+            }
+        else:
+            extremes_52w = {"highs": [], "lows": []}
+
+    return {
+        "empty": False,
+        "freshness": freshness,
+        "range": range,
+        "range_start": range_start,
+        "range_end": range_end,
+        "selected_day": active_day,
+        "sectors_list": _sector_names(market),
+        "stats": {
+            "board_symbols": len(symbols),
+            "active_count": len(active),
+            "up": up,
+            "down": down,
+            "flat": flat,
+            "net_breadth": up - down,
+            "history_covered": has_history,
+            "history_total": tracked,
+        },
+        "breadth_history": breadth_history,
+        "sector_performance": _frame_records(sector_agg),
+        "treemap_preview": _frame_records(map_frame[map_cols]),
+        "internals": internals,
+        "active_board": _frame_records(filtered),
+        "full_board": _frame_records(board),
+        "advanced": advanced,
+        "extremes_52w": extremes_52w,
+    }
+
+
+@app.get("/api/map")
+def get_market_map(
+    universe: str = "All PSX equities",
+    compare_symbols: str = "",
+    range: str = "1D",
+    start: str | None = None,
+    end: str | None = None,
+    size_by: str = "Market cap",
+    color_by: str = "Period return",
+) -> dict[str, Any]:
+    db = _db_path()
+    market = load_latest_market_snapshot(db)
+    coverage = load_coverage(db)
+    freshness = _freshness_info(market)
+    earliest = _clean_value(coverage["first_date"].dropna().min()) if not coverage.empty else None
+    range_start, range_end = _range_bounds(range, start, end, earliest)
+
+    if market.empty:
+        return {"empty": True, "freshness": freshness, "nodes": []}
+
+    compare_list = [s.strip().upper() for s in compare_symbols.split(",") if s.strip()]
+    symbols = _universe_symbols(market, coverage, universe, compare_list)
+    if not symbols:
+        return {
+            "empty": True,
+            "freshness": freshness,
+            "range_start": range_start,
+            "range_end": range_end,
+            "nodes": [],
+        }
+
+    frame = market[market["symbol"].astype(str).isin(symbols)].copy()
+    frame = _attach_names(frame, coverage)
+    performance = _period_performance(market, symbols, range, range_start, range_end)
+    frame = frame.merge(performance, on="symbol", how="left")
+
+    size_column = {
+        "Market cap": "market_cap",
+        "30-day average volume": "volume_avg_30d",
+        "Free float": "free_float",
+    }.get(size_by)
+
+    color_column = {
+        "Period return": "period_return_pct",
+        "Daily change": "change_pct",
+        "Volatility (1Y)": "volatility_1y",
+        "RSI (14)": "rsi_14",
+        "Distance from SMA 50": "distance_sma50_pct",
+        "P/E": "pe_ratio",
+        "Dividend yield": "dividend_yield",
+    }.get(color_by, "period_return_pct")
+
+    if color_by in {"Volatility (1Y)", "RSI (14)", "Distance from SMA 50"}:
+        technical_start = (date.fromisoformat(range_end) - timedelta(days=450)).isoformat()
+        technical = load_prices(symbols, technical_start, range_end, db_path=db)
+        if not technical.empty:
+            calculated = []
+            for symbol, bars in technical.groupby("symbol", sort=False):
+                bars = add_indicators(bars)
+                latest_bar = bars.iloc[-1]
+                if color_by == "Volatility (1Y)":
+                    metric_value = bars["close"].pct_change().std() * np.sqrt(252) * 100
+                elif color_by == "RSI (14)":
+                    metric_value = latest_bar["rsi_14"]
+                else:
+                    metric_value = (latest_bar["close"] / latest_bar["sma_50"] - 1) * 100 if latest_bar["sma_50"] else None
+                calculated.append({"symbol": symbol, color_column: metric_value})
+            frame = frame.merge(pd.DataFrame(calculated), on="symbol", how="left")
+
+    frame["sector_name"] = frame["sector_name"].fillna("Unclassified").astype(str)
+    if size_by == "Estimated daily value":
+        frame["map_size"] = (
+            pd.to_numeric(frame["price"], errors="coerce")
+            * pd.to_numeric(frame["volume_avg_30d"], errors="coerce")
+        )
+    else:
+        frame["map_size"] = pd.to_numeric(frame.get(size_column), errors="coerce")
+    frame["map_size"] = frame["map_size"].fillna(0).clip(lower=0)
+    frame["map_color"] = pd.to_numeric(frame.get(color_column), errors="coerce")
+    frame = frame[frame["map_size"] > 0]
+
+    return {
+        "empty": frame.empty,
+        "freshness": freshness,
+        "range_start": range_start,
+        "range_end": range_end,
+        "size_by": size_by,
+        "color_by": color_by,
+        "nodes": _frame_records(frame),
+    }
+
+
+@app.get("/api/sectors")
+def get_sectors(
+    range: str = "1Y",
+    start: str | None = None,
+    end: str | None = None,
+) -> dict[str, Any]:
+    db = _db_path()
+    market = load_latest_market_snapshot(db)
+    coverage = load_coverage(db)
+    freshness = _freshness_info(market)
+    earliest = _clean_value(coverage["first_date"].dropna().min()) if not coverage.empty else None
+    range_start, range_end = _range_bounds(range, start, end, earliest)
+
+    if market.empty:
+        return {"freshness": freshness, "range_start": range_start, "range_end": range_end, "sectors": []}
+
+    symbols = _universe_symbols(market, coverage)
+    frame = market[market["symbol"].astype(str).isin(symbols)].copy()
+    perf = _period_performance(market, symbols, range, range_start, range_end)
+    frame = frame.merge(perf, on="symbol", how="left")
+    frame["sector_name"] = frame["sector_name"].fillna("Unclassified").astype(str)
+    frame["period_return_pct"] = pd.to_numeric(frame["period_return_pct"], errors="coerce")
+    frame["market_cap"] = pd.to_numeric(frame["market_cap"], errors="coerce")
+    frame["volume_avg_30d"] = pd.to_numeric(frame["volume_avg_30d"], errors="coerce")
+    frame["is_advancing"] = frame["period_return_pct"] > 0
+
+    rollup = (
+        frame.groupby("sector_name", dropna=False, as_index=False)
+        .agg(
+            period_return_pct=("period_return_pct", "mean"),
+            market_cap=("market_cap", "sum"),
+            avg_volume_30d=("volume_avg_30d", "sum"),
+            advancing_share=("is_advancing", "mean"),
+            symbols=("symbol", "nunique"),
+        )
+        .sort_values("period_return_pct", ascending=False)
+    )
+    rollup["advancing_share_pct"] = rollup["advancing_share"] * 100
+    return {
+        "freshness": freshness,
+        "range_start": range_start,
+        "range_end": range_end,
+        "sectors": _frame_records(rollup),
+    }
+
+
+@app.get("/api/sectors/{sector_name:path}")
+def get_sector_detail(
+    sector_name: str,
+    range: str = "1Y",
+    start: str | None = None,
+    end: str | None = None,
+    weighting: str = "equal",
+    benchmark: str = "None",
+    corr_count: int = Query(default=10, ge=5, le=50),
+) -> dict[str, Any]:
+    db = _db_path()
+    market = load_latest_market_snapshot(db)
+    coverage = load_coverage(db)
+    freshness = _freshness_info(market)
+    earliest = _clean_value(coverage["first_date"].dropna().min()) if not coverage.empty else None
+    range_start, range_end = _range_bounds(range, start, end, earliest)
+
+    symbols = _sector_symbols(market, sector_name)
+    if not symbols:
+        raise HTTPException(status_code=404, detail=f"Sector '{sector_name}' not found")
+
+    members = market[market["symbol"].astype(str).isin(symbols)].copy()
+    members = _attach_names(members, coverage)
+    for col in ("market_cap", "price", "change_pct", "pe_ratio", "dividend_yield", "volume_avg_30d"):
+        if col in members:
+            members[col] = pd.to_numeric(members[col], errors="coerce")
+    perf = _period_performance(market, symbols, range, range_start, range_end)
+    members = members.merge(perf, on="symbol", how="left")
+    members["period_return_pct"] = members["period_return_pct"].fillna(members["change_pct"])
+
+    active = members[members.get("traded_today", pd.Series(True, index=members.index)).fillna(False).astype(bool)]
+    advances = int((active["period_return_pct"] > 0).sum())
+    declines = int((active["period_return_pct"] < 0).sum())
+    up_share = advances / len(active) * 100 if len(active) else 0.0
+
+    chart_start = range_start
+    if range == "1D":
+        chart_start = (date.fromisoformat(range_end) - timedelta(days=180)).isoformat()
+    history = load_prices(symbols, chart_start, range_end, db_path=db)
+    cap_map = market.set_index("symbol")["market_cap"].to_dict() if "market_cap" in market else {}
+    weight_mode = "cap" if weighting == "cap" else "equal"
+    index_df = build_weighted_index(history, members.set_index("symbol")["market_cap"].to_dict(), weight_mode)
+
+    benchmark_series: list[dict[str, Any]] = []
+    benchmark_label = ""
+    if benchmark == "Synthetic market":
+        peers = market["symbol"].astype(str).tolist()
+        bench_prices = load_prices(peers, chart_start, range_end, db_path=db)
+        bench_idx = build_weighted_index(bench_prices, cap_map, weight_mode)
+        benchmark_series = _frame_records(bench_idx)
+        benchmark_label = "PSX synthetic market"
+    elif benchmark and benchmark != "None":
+        peer_symbols = _sector_symbols(market, benchmark)
+        if peer_symbols:
+            bench_prices = load_prices(peer_symbols, chart_start, range_end, db_path=db)
+            bench_idx = build_weighted_index(bench_prices, cap_map, weight_mode)
+            benchmark_series = _frame_records(bench_idx)
+            benchmark_label = benchmark
+
+    lookback_start = (date.fromisoformat(range_end) - timedelta(days=450)).isoformat()
+    technical = load_prices(symbols, lookback_start, range_end, db_path=db)
+    above50 = above200 = total_with_history = near_high = near_low = 0
+    if not technical.empty:
+        enriched_parts = [add_indicators(one) for _, one in technical.groupby("symbol", sort=False)]
+        tech_all = pd.concat(enriched_parts, ignore_index=True)
+        latest = tech_all.sort_values("date").groupby("symbol").tail(1)
+        total_with_history = len(latest)
+        above50 = int((latest["close"] >= latest["sma_50"]).sum())
+        above200 = int((latest["close"] >= latest["sma_200"]).sum())
+    extremes = _price_ranges(symbols, range_end)
+    if not extremes.empty:
+        near_high = int((extremes["distance_from_high_pct"] >= -0.5).sum())
+        near_low = int((extremes["distance_from_low_pct"] <= 0.5).sum())
+        members = members.merge(
+            extremes[["symbol", "52w_high", "52w_low", "distance_from_high_pct", "distance_from_low_pct"]],
+            on="symbol",
+            how="left",
+        )
+
+    top_symbols = members.sort_values("market_cap", ascending=False)["symbol"].astype(str).head(corr_count).tolist()
+    corr_start = (date.fromisoformat(range_end) - timedelta(days=370)).isoformat()
+    corr_prices = load_prices(top_symbols, corr_start, range_end, db_path=db)
+    corr = correlation_matrix(corr_prices)
+    corr_payload = {
+        "symbols": list(corr.columns) if not corr.empty else [],
+        "matrix": [[_clean_value(v) for v in row] for row in corr.values] if not corr.empty else [],
+    }
+
+    return {
+        "sector": sector_name,
+        "freshness": freshness,
+        "range_start": range_start,
+        "range_end": range_end,
+        "available_sectors": _sector_names(market),
+        "summary": {
+            "constituents": len(members),
+            "range_return_pct": _clean_value(members["period_return_pct"].mean()),
+            "market_cap_total": _clean_value(members["market_cap"].sum(min_count=1)),
+            "avg_pe": _clean_value(members["pe_ratio"].mean()),
+            "avg_dividend_yield": _clean_value(members["dividend_yield"].mean()),
+            "advancing_share_pct": _clean_value(up_share),
+            "advances": advances,
+            "declines": declines,
+            "avg_volume_30d": _clean_value(members["volume_avg_30d"].sum(min_count=1)),
+        },
+        "index_series": _frame_records(index_df),
+        "benchmark_series": benchmark_series,
+        "benchmark_label": benchmark_label,
+        "breadth": {
+            "above50": above50,
+            "above200": above200,
+            "total_with_history": total_with_history,
+            "near_high": near_high,
+            "near_low": near_low,
+        },
+        "correlation": corr_payload,
+        "constituents": _frame_records(members.sort_values("market_cap", ascending=False)),
+    }
+
+
+@app.get("/api/stocks/{symbol}")
+def get_stock_detail(
+    symbol: str,
+    range: str = "1Y",
+    start: str | None = None,
+    end: str | None = None,
+    peer: str | None = None,
+) -> dict[str, Any]:
+    db = _db_path()
+    sym = symbol.strip().upper()
+    catalog = search_instruments("", db_path=db)
+    coverage = load_coverage(db)
+    market = load_latest_market_snapshot(db)
+    freshness = _freshness_info(market)
+    earliest = _clean_value(coverage["first_date"].dropna().min()) if not coverage.empty else None
+    range_start, range_end = _range_bounds(range, start, end, earliest)
+
+    cat_row = catalog[catalog["symbol"].astype(str) == sym] if not catalog.empty else pd.DataFrame()
+    quote_row = market[market["symbol"].astype(str) == sym] if not market.empty else pd.DataFrame()
+    if cat_row.empty and quote_row.empty:
+        raise HTTPException(status_code=404, detail=f"Symbol '{sym}' not found")
+
+    name = str(cat_row.iloc[0]["name"]) if not cat_row.empty else sym
+    sector = (
+        str(quote_row.iloc[0]["sector_name"])
+        if not quote_row.empty and pd.notna(quote_row.iloc[0].get("sector_name"))
+        else (str(cat_row.iloc[0]["sector"]) if not cat_row.empty else "Unclassified")
+    )
+    quote = quote_row.iloc[0].to_dict() if not quote_row.empty else {}
+
+    full_history = load_prices([sym], None, range_end, db_path=db)
+    if full_history.empty:
+        return {
+            "symbol": sym,
+            "name": name,
+            "sector": sector,
+            "freshness": freshness,
+            "range_start": range_start,
+            "range_end": range_end,
+            "has_history": False,
+            "quote": {str(k): _clean_value(v) for k, v in quote.items()},
+        }
+
+    start_with_indicators = (
+        (date.fromisoformat(range_start) - timedelta(days=420)).isoformat()
+        if range_start > "1990-01-01"
+        else range_start
+    )
+    history = load_prices([sym], start_with_indicators, range_end, db_path=db)
+    enriched = _enrich_company_indicators(history)
+    visible = enriched[enriched["date"] >= pd.Timestamp(range_start)] if range_start > "1990-01-01" else enriched
+    if range == "1D" and visible.empty:
+        visible = enriched.tail(1)
+
+    summary_stats = summarize(visible)
+    last = enriched.iloc[-1]
+    selected_range_return = (
+        _finite(quote.get("change_pct")) if range == "1D" else summary_stats["change_pct"]
+    )
+    close_price = _finite(quote.get("price")) or float(last["close"])
+    last52 = full_history.sort_values("date").tail(252)
+    range_high = float(last52["high"].max()) if "high" in last52 and last52["high"].notna().any() else float(last52["close"].max())
+    range_low = float(last52["low"].min()) if "low" in last52 and last52["low"].notna().any() else float(last52["close"].min())
+
+    peer_symbols = _sector_symbols(market, sector)
+    compare_candidates = [c for c in peer_symbols if c != sym]
+
+    peer_overlay_series: list[dict[str, Any]] = []
+    if peer and peer != "None":
+        peer_sym = peer.strip().upper()
+        combined = load_prices([sym, peer_sym], range_start, range_end, db_path=db)
+        if not combined.empty:
+            combined = combined.sort_values(["symbol", "date"])
+            combined["indexed"] = combined.groupby("symbol")["close"].transform(lambda v: v / v.iloc[0] * 100)
+            pivoted = combined.pivot(index="date", columns="symbol", values="indexed").reset_index()
+            peer_overlay_series = _frame_records(pivoted)
+
+    today = date.today()
+    five_year_start = (today - timedelta(days=1826)).isoformat()
+    sector_history = load_prices(peer_symbols, five_year_start, range_end, db_path=db) if peer_symbols else pd.DataFrame()
+    market_symbols = (
+        market.sort_values("market_cap", ascending=False)["symbol"].astype(str).head(80).tolist()
+        if not market.empty
+        else []
+    )
+    market_history = load_prices(market_symbols, five_year_start, range_end, db_path=db) if market_symbols else pd.DataFrame()
+    caps = market.set_index("symbol")["market_cap"].to_dict() if "market_cap" in market else {}
+    sector_index = build_weighted_index(sector_history, caps, "cap") if not sector_history.empty else pd.DataFrame()
+    market_index = build_weighted_index(market_history, caps, "cap") if not market_history.empty else pd.DataFrame()
+    sector_quotes = market[market["symbol"].astype(str).isin(peer_symbols)] if not market.empty else pd.DataFrame()
+    daily_sector = _weighted_snapshot_return(sector_quotes)
+    daily_market = _weighted_snapshot_return(market)
+
+    windows = [
+        ("1D", today),
+        ("1W", today - timedelta(days=10)),
+        ("1M", today - timedelta(days=30)),
+        ("3M", today - timedelta(days=91)),
+        ("6M", today - timedelta(days=183)),
+        ("YTD", date(today.year, 1, 1)),
+        ("1Y", today - timedelta(days=365)),
+        ("3Y", today - timedelta(days=1095)),
+        ("5Y", today - timedelta(days=1826)),
+    ]
+    return_rows = []
+    for label, cutoff in windows:
+        if label == "1D":
+            s_ret = _finite(quote.get("change_pct"))
+            sec_ret = _finite(daily_sector)
+            mkt_ret = _finite(daily_market)
+        else:
+            s_ret = _price_return_since(full_history, cutoff)
+            sec_ret = _return_since_index(sector_index, cutoff)
+            mkt_ret = _return_since_index(market_index, cutoff)
+        return_rows.append(
+            {
+                "period": label,
+                "stock_return": _clean_value(s_ret),
+                "sector_return": _clean_value(sec_ret),
+                "market_return": _clean_value(mkt_ret),
+            }
+        )
+    if range not in {"1D", "1W", "1M", "3M", "6M", "YTD", "1Y", "3Y", "5Y"}:
+        return_rows.append(
+            {
+                "period": f"Selected ({range})",
+                "stock_return": _clean_value(selected_range_return),
+                "sector_return": _clean_value(_return_since_index(sector_index, date.fromisoformat(range_start))),
+                "market_return": _clean_value(_return_since_index(market_index, date.fromisoformat(range_start))),
+            }
+        )
+
+    peers_table: list[dict[str, Any]] = []
+    if peer_symbols:
+        peers_df = _performance_board(market, peer_symbols, range, range_start, range_end)
+        peers_df = _attach_names(peers_df, coverage)
+        peers_df = peers_df.sort_values("period_return_pct", ascending=False)
+        peers_table = _frame_records(peers_df)
+
+    monthly = full_history.copy().sort_values("date")
+    monthly["month"] = monthly["date"].dt.month
+    monthly["year"] = monthly["date"].dt.year
+    monthly = monthly.groupby(["year", "month"], as_index=False).agg(first=("close", "first"), last=("close", "last"))
+    monthly["return_pct"] = (monthly["last"] / monthly["first"] - 1) * 100
+    seasonality: list[dict[str, Any]] = _frame_records(monthly[["year", "month", "return_pct"]])
+
+    return {
+        "symbol": sym,
+        "name": name,
+        "sector": sector,
+        "has_history": True,
+        "freshness": freshness,
+        "range": range,
+        "range_start": range_start,
+        "range_end": range_end,
+        "quote": {str(k): _clean_value(v) for k, v in quote.items()},
+        "metrics": {
+            "last_price": _clean_value(close_price),
+            "daily_change_pct": _clean_value(quote.get("change_pct")),
+            "selected_range_return_pct": _clean_value(selected_range_return),
+            "volatility_pct": _clean_value(summary_stats["volatility_pct"]),
+            "sessions": summary_stats["sessions"],
+            "market_cap": _clean_value(quote.get("market_cap")),
+            "pe_ratio": _clean_value(quote.get("pe_ratio")),
+            "dividend_yield": _clean_value(quote.get("dividend_yield")),
+            "volume_avg_30d": _clean_value(quote.get("volume_avg_30d")),
+            "range_52w_low": _clean_value(range_low),
+            "range_52w_high": _clean_value(range_high),
+            "latest_rsi_14": _clean_value(last.get("rsi_14")),
+            "latest_sma_20": _clean_value(last.get("sma_20")),
+            "latest_sma_50": _clean_value(last.get("sma_50")),
+            "latest_sma_200": _clean_value(last.get("sma_200")),
+            "latest_macd": _clean_value(last.get("macd")),
+        },
+        "bars": _frame_records(visible),
+        "peer_candidates": compare_candidates[:100],
+        "peer_overlay": peer_overlay_series,
+        "returns_comparison": return_rows,
+        "peer_leaders": peers_table,
+        "seasonality": seasonality,
+    }
+
+
+@app.post("/api/stocks/{symbol}/analyze")
+def post_stock_analyze(symbol: str, payload: AnalyzeRequest) -> dict[str, Any]:
+    db = _db_path()
+    sym = symbol.strip().upper()
+    coverage = load_coverage(db)
+    market = load_latest_market_snapshot(db)
+    earliest = _clean_value(coverage["first_date"].dropna().min()) if not coverage.empty else None
+    range_start, range_end = _range_bounds(payload.range, payload.start, payload.end, earliest)
+
+    start_with_indicators = (
+        (date.fromisoformat(range_start) - timedelta(days=420)).isoformat()
+        if range_start > "1990-01-01"
+        else range_start
+    )
+    history = load_prices([sym], start_with_indicators, range_end, db_path=db)
+    if history.empty:
+        raise HTTPException(status_code=404, detail=f"No daily price history saved for {sym}")
+
+    enriched = add_indicators(history)
+    visible = enriched[enriched["date"] >= pd.Timestamp(range_start)] if range_start > "1990-01-01" else enriched
+    if visible.empty:
+        visible = enriched.tail(1)
+    summary_stats = summarize(visible)
+    last = enriched.iloc[-1]
+    quote_row = market[market["symbol"].astype(str) == sym] if not market.empty else pd.DataFrame()
+    quote = quote_row.iloc[0] if not quote_row.empty else pd.Series(dtype=object)
+    selected_range_return = (
+        _finite(quote.get("change_pct")) if payload.range == "1D" else summary_stats["change_pct"]
+    )
+    compact = {
+        "symbol": sym,
+        "range": payload.range,
+        "close": _clean_value(last["close"]),
+        "range_return_pct": _clean_value(selected_range_return),
+        "volatility_pct": _clean_value(summary_stats["volatility_pct"]),
+        "sma_20": _clean_value(last["sma_20"]),
+        "sma_50": _clean_value(last["sma_50"]),
+        "sma_200": _clean_value(last["sma_200"]),
+        "rsi_14": _clean_value(last["rsi_14"]),
+        "macd": _clean_value(last["macd"]),
+    }
+    try:
+        answer = GroqAnalyzer().analyze(f"Question: {payload.question}\nData: {compact}")
+    except Exception as error:
+        raise HTTPException(status_code=502, detail=f"AI analysis failed: {error}") from error
+    return {
+        "symbol": sym,
+        "answer": answer,
+        "disclaimer": "Descriptive analysis only — not investment advice.",
+        "data_summary": compact,
+    }
+
+
+@app.get("/api/compare")
+def get_compare(
+    entities: str = "",
+    range: str = "1Y",
+    start: str | None = None,
+    end: str | None = None,
+    weighting: str = "equal",
+) -> dict[str, Any]:
+    db = _db_path()
+    market = load_latest_market_snapshot(db)
+    coverage = load_coverage(db)
+    freshness = _freshness_info(market)
+    earliest = _clean_value(coverage["first_date"].dropna().min()) if not coverage.empty else None
+    range_start, range_end = _range_bounds(range, start, end, earliest)
+
+    stock_symbols = market["symbol"].astype(str).tolist() if not market.empty else []
+    sectors = _sector_names(market)
+    tokens = [t.strip() for t in entities.split(",") if ":" in t]
+
+    valid_tokens: list[tuple[str, str]] = []
+    for token in tokens:
+        kind, _, value = token.partition(":")
+        if (kind == "stock" and value in stock_symbols) or (kind == "sector" and value in sectors):
+            if (kind, value) not in valid_tokens:
+                valid_tokens.append((kind, value))
+
+    if not valid_tokens:
+        return {
+            "freshness": freshness,
+            "range": range,
+            "range_start": range_start,
+            "range_end": range_end,
+            "mode": "1d" if range == "1D" else "series",
+            "items": [],
+            "series": [],
+            "summary": [],
+            "available_stocks": stock_symbols,
+            "available_sectors": sectors,
+        }
+
+    if range == "1D":
+        rows = []
+        for kind, value in valid_tokens:
+            if kind == "stock":
+                quote = market[market["symbol"].astype(str) == value]
+                change = _finite(quote.iloc[0].get("change_pct")) if not quote.empty else None
+            else:
+                syms = _sector_symbols(market, value)
+                quote = market[market["symbol"].astype(str).isin(syms)]
+                change = _finite(pd.to_numeric(quote.get("change_pct"), errors="coerce").mean()) if not quote.empty else None
+            if change is not None:
+                rows.append({"token": f"{kind}:{value}", "entity": f"{kind.title()} · {value}", "return_pct": change})
+        rows.sort(key=lambda r: r["return_pct"], reverse=True)
+        return {
+            "freshness": freshness,
+            "range": range,
+            "range_start": range_start,
+            "range_end": range_end,
+            "mode": "1d",
+            "items": rows,
+            "series": [],
+            "summary": rows,
+            "available_stocks": stock_symbols,
+            "available_sectors": sectors,
+        }
+
+    cap_map = market.set_index("symbol")["market_cap"].to_dict() if "market_cap" in market else {}
+    weight_mode = "cap" if weighting == "cap" else "equal"
+    series_list: list[dict[str, Any]] = []
+    summary_rows: list[dict[str, Any]] = []
+    for kind, value in valid_tokens:
+        syms = [value] if kind == "stock" else _sector_symbols(market, value)
+        if not syms:
+            continue
+        prices = load_prices(syms, range_start, range_end, db_path=db)
+        idx = build_weighted_index(prices, cap_map, weight_mode)
+        if idx.empty:
+            continue
+        label = f"{kind.title()} · {value}"
+        points = [{"date": _clean_value(r["date"]), "return_pct": _clean_value(r["return_pct"])} for r in idx.to_dict("records")]
+        series_list.append({"token": f"{kind}:{value}", "entity": label, "points": points})
+        summary_rows.append(
+            {
+                "token": f"{kind}:{value}",
+                "entity": label,
+                "latest_date": points[-1]["date"],
+                "return_pct": points[-1]["return_pct"],
+            }
+        )
+    summary_rows.sort(key=lambda r: (r["return_pct"] is None, -(r["return_pct"] or 0)))
+
+    return {
+        "freshness": freshness,
+        "range": range,
+        "range_start": range_start,
+        "range_end": range_end,
+        "mode": "series",
+        "items": [],
+        "series": series_list,
+        "summary": summary_rows,
+        "available_stocks": stock_symbols,
+        "available_sectors": sectors,
+    }
+
+
+@app.get("/api/screener")
+def get_screener(
+    range: str = "1D",
+    start: str | None = None,
+    end: str | None = None,
+    sectors: str = "",
+    active_only: bool = False,
+    include_52w: bool = False,
+    price_min: float = 0.0,
+    cap_min: float = 0.0,
+    volume_min: float = 0.0,
+    pe_max: float = 0.0,
+    dividend_min: float = 0.0,
+    return_min: float = -100.0,
+    return_max: float = 1000.0,
+    sort_by: str = "period_return_pct",
+    ascending: bool = False,
+) -> dict[str, Any]:
+    db = _db_path()
+    market = load_latest_market_snapshot(db)
+    coverage = load_coverage(db)
+    freshness = _freshness_info(market)
+    earliest = _clean_value(coverage["first_date"].dropna().min()) if not coverage.empty else None
+    range_start, range_end = _range_bounds(range, start, end, earliest)
+
+    if market.empty:
+        return {"freshness": freshness, "range_start": range_start, "range_end": range_end, "sectors": [], "rows": []}
+
+    symbols = _universe_symbols(market, coverage)
+    frame = _performance_board(market, symbols, range, range_start, range_end)
+    frame = _attach_names(frame, coverage)
+    frame["period_return_pct"] = pd.to_numeric(frame["period_return_pct"], errors="coerce")
+
+    selected_sectors = [s.strip() for s in sectors.split(",") if s.strip()]
+    if selected_sectors:
+        frame = frame[frame["sector_name"].isin(selected_sectors)]
+    if active_only and "traded_today" in frame:
+        frame = frame[frame["traded_today"].fillna(False).astype(bool)]
+
+    for column in ["price", "market_cap", "volume_avg_30d", "pe_ratio", "dividend_yield"]:
+        if column in frame:
+            frame[column] = pd.to_numeric(frame[column], errors="coerce")
+
+    frame = frame[
+        (frame["price"] >= price_min)
+        & (frame["market_cap"] >= cap_min)
+        & (frame["volume_avg_30d"] >= volume_min)
+        & (frame["period_return_pct"].fillna(-999) >= return_min)
+        & (frame["period_return_pct"].fillna(999) <= return_max)
+    ]
+    if pe_max > 0:
+        frame = frame[frame["pe_ratio"].isna() | (frame["pe_ratio"] <= pe_max)]
+    if dividend_min > 0:
+        frame = frame[frame["dividend_yield"].fillna(0) >= dividend_min]
+    if include_52w:
+        ranges = _price_ranges(frame["symbol"].astype(str).tolist(), range_end)
+        frame = frame.merge(ranges, on="symbol", how="left")
+    if sort_by in frame:
+        frame = frame.sort_values(sort_by, ascending=ascending, na_position="last")
+
+    return {
+        "freshness": freshness,
+        "range_start": range_start,
+        "range_end": range_end,
+        "available_sectors": _sector_names(market),
+        "total_matches": len(frame),
+        "rows": _frame_records(frame),
+    }
+
+
+@app.get("/api/coverage")
+def get_coverage(
+    q: str = "",
+    only_missing: bool = False,
+    only_anomalies: bool = False,
+) -> dict[str, Any]:
+    db = _db_path()
+    coverage = load_coverage(db)
+    market = load_latest_market_snapshot(db)
+    runs = load_sync_runs(db)
+    debt_tables = load_latest_debt_market_snapshot(db)
+
+    equities = coverage[coverage["is_debt"] == 0] if not coverage.empty else pd.DataFrame()
+    debts = coverage[coverage["is_debt"] == 1] if not coverage.empty else pd.DataFrame()
+    history_count = int((equities["sessions"] > 0).sum()) if not equities.empty else 0
+    missing_count = int((equities["sessions"] == 0).sum()) if not equities.empty else 0
+
+    latest_failures: list[dict[str, Any]] = []
+    if not runs.empty:
+        latest_run_id = int(runs.iloc[0]["id"])
+        failures = load_sync_failures(latest_run_id, db_path=db)
+        latest_failures = _frame_records(failures)
+
+    filtered = coverage.copy()
+    if not filtered.empty:
+        if q:
+            mask = (
+                filtered["symbol"].astype(str).str.contains(q, case=False, na=False)
+                | filtered["name"].astype(str).str.contains(q, case=False, na=False)
+                | filtered["sector"].astype(str).str.contains(q, case=False, na=False)
+            )
+            filtered = filtered[mask]
+        if only_missing:
+            filtered = filtered[(filtered["is_debt"] == 0) & (filtered["sessions"] == 0)]
+        if only_anomalies:
+            filtered = filtered[filtered["anomaly_rows"] > 0]
+
+    return {
+        "freshness": _freshness_info(market),
+        "worker_alive": _worker_alive(),
+        "totals": {
+            "directory_instruments": len(coverage),
+            "equities_total": len(equities),
+            "equities_with_history": history_count,
+            "missing_history": missing_count,
+            "debt_listings": len(debts),
+            "flagged_bars": int(coverage["anomaly_rows"].sum()) if not coverage.empty else 0,
+        },
+        "runs": _frame_records(runs.head(20)),
+        "latest_failures": latest_failures,
+        "directory": _frame_records(filtered),
+        "debt_tables": {name: _frame_records(df) for name, df in debt_tables.items()},
+    }
+
+
+if FRONTEND_DIST.exists():
+    assets_dir = FRONTEND_DIST / "assets"
+    if assets_dir.exists():
+        app.mount("/assets", StaticFiles(directory=assets_dir), name="assets")
+
+    @app.get("/{full_path:path}")
+    def serve_spa(full_path: str) -> FileResponse:
+        candidate = FRONTEND_DIST / full_path
+        if full_path and candidate.is_file():
+            return FileResponse(candidate)
+        return FileResponse(FRONTEND_DIST / "index.html")
