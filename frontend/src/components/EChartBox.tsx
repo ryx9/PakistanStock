@@ -9,7 +9,10 @@ interface EChartBoxProps {
   title?: string;
   subtitle?: string;
   headerRight?: React.ReactNode;
+  subHeader?: React.ReactNode;
+  footer?: React.ReactNode;
   onPointClick?: (params: echarts.ECElementEvent) => void;
+  onPointDoubleClick?: (params: echarts.ECElementEvent) => void;
   className?: string;
 }
 
@@ -20,13 +23,18 @@ export function EChartBox({
   title,
   subtitle,
   headerRight,
+  subHeader,
+  footer,
   onPointClick,
+  onPointDoubleClick,
   className = '',
 }: EChartBoxProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<echarts.ECharts | null>(null);
   const clickHandlerRef = useRef(onPointClick);
   clickHandlerRef.current = onPointClick;
+  const dblClickHandlerRef = useRef(onPointDoubleClick);
+  dblClickHandlerRef.current = onPointDoubleClick;
 
   useEffect(() => {
     const el = containerRef.current;
@@ -36,6 +44,9 @@ export function EChartBox({
 
     chart.on('click', (params) => {
       clickHandlerRef.current?.(params);
+    });
+    chart.on('dblclick', (params) => {
+      dblClickHandlerRef.current?.(params);
     });
 
     let rafId = 0;
@@ -84,7 +95,7 @@ export function EChartBox({
       className={`rounded-xl border border-[rgba(165,195,205,0.14)] bg-[#0c1821]/90 overflow-hidden ${className}`}
     >
       {(title || subtitle || headerRight) && (
-        <div className="flex flex-wrap items-center justify-between gap-2 px-4 pt-3.5 pb-1">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-4 pt-3.5 pb-2">
           <div>
             {title && <h3 className="text-sm font-semibold text-[#e7f0f3] tracking-tight">{title}</h3>}
             {subtitle && <p className="text-xs text-[#8ca3ae] mt-0.5">{subtitle}</p>}
@@ -103,6 +114,11 @@ export function EChartBox({
           </div>
         </div>
       )}
+      {subHeader && (
+        <div className="border-y border-[rgba(165,195,205,0.12)] bg-[#09141c]/75 px-4 py-2">
+          {subHeader}
+        </div>
+      )}
       <div className="relative">
         {!title && !subtitle && !headerRight && (
           <button
@@ -117,6 +133,11 @@ export function EChartBox({
         )}
         <div ref={containerRef} style={{ width: '100%', height }} />
       </div>
+      {footer && (
+        <div className="border-t border-[rgba(165,195,205,0.12)] bg-[#0a1822] px-4 py-2.5">
+          {footer}
+        </div>
+      )}
     </div>
   );
 }

@@ -1,13 +1,30 @@
-import { useDeferredValue, useMemo, useState } from 'react';
+import { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import type * as echarts from 'echarts';
-import { Check, Plus, X } from 'lucide-react';
+import { ArrowLeft, Check, ChevronRight, ExternalLink, Layers, Plus, X } from 'lucide-react';
 import { api } from '../api';
 import { DataTable, type TableColumn } from '../components/DataTable';
 import { EChartBox } from '../components/EChartBox';
 import { useAppState } from '../state/AppStateContext';
+import type { MapNode } from '../types';
 import { fmtCompactPKR, fmtNumber, fmtPercent } from '../utils/format';
+
+type MapGrouping = 'Sector drill-down' | 'Expanded (Sector → stock)' | 'All stocks';
+
+interface SectorSummary {
+  sector: string;
+  items: MapNode[];
+  totalSize: number;
+  totalCap: number;
+  weightedColor: number | null;
+  weightedReturn: number | null;
+  upCount: number;
+  downCount: number;
+  topSymbols: string[];
+  matchedStocks: string[];
+  sectorMatched: boolean;
+}
 
 const MAP_TABLE_COLUMNS: TableColumn[] = [
   { key: 'symbol', label: 'Symbol', linkType: 'stock' },
@@ -21,6 +38,20 @@ const MAP_TABLE_COLUMNS: TableColumn[] = [
   { key: 'dividend_yield', label: 'Div Yield %', format: 'percent', align: 'right' },
 ];
 
+function weightedAverage(items: MapNode[], getValue: (item: MapNode) => number | null | undefined, useCapWeight = false): number | null {
+  let num = 0;
+  let den = 0;
+  for (const item of items) {
+    const val = getValue(item);
+    if (val === null || val === undefined || !Number.isFinite(val)) continue;
+    const rawW = useCapWeight ? item.market_cap : item.map_size;
+    const w = typeof rawW === 'number' && Number.isFinite(rawW) && rawW > 0 ? rawW : 1;
+    num += val * w;
+    den += w;
+  }
+  return den > 0 ? num / den : null;
+}
+
 export function MarketMapPage() {
   const { range, customStart, customEnd, compareTray, hasInCompare, toggleCompare } = useAppState();
   const navigate = useNavigate();
@@ -28,10 +59,11 @@ export function MarketMapPage() {
   const [universe, setUniverse] = useState('All PSX equities');
   const [sizeBy, setSizeBy] = useState('Market cap');
   const [colorBy, setColorBy] = useState('Period return');
-  const [grouping, setGrouping] = useState<'Sector → stock' | 'All stocks'>('Sector → stock');
+  const [grouping, setGrouping] = useState<MapGrouping>('Sector drill-down');
   const [highlight, setHighlight] = useState('');
   const [threshold, setThreshold] = useState(10);
-  const [selected, setSelected] = useState<{ kind: 'stock' | 'sector'; value: string } | null>(null);
+  const [focusedSector, setFocusedSector] = useState<string | null>(null);
+  const [selectedStockSymbol, setSelectedStockSymbol] = useState<string | null>(null);
 
   const deferredHighlight = useDeferredValue(highlight);
   const deferredThreshold = useDeferredValue(threshold);
@@ -67,6 +99,97 @@ export function MarketMapPage() {
   const isDiverging =
     colorBy === 'Period return' || colorBy === 'Daily change' || colorBy === 'Distance from SMA 50';
 
+  const sectorSummaries = useMemo<SectorSummary[]>(() => {
+    const nodes = data?.nodes || [];
+    const q = deferredHighlight.trim().toLowerCase();
+    const bySector = new Map<string, MapNode[]>();
+    for (const n of nodes) {
+      const sec = n.sector_name || 'Unclassified';
+      const list = bySector.get(sec) || [];
+      list.push(n);
+      bySector.set(sec, list);
+    }
+
+    return Array.from(bySector.entries())
+      .map(([sector, items]) => {
+        const sortedBySize = [...items].sort((a, b) => (b.map_size || 0) - (a.map_size || 0));
+        const totalSize = items.reduce((acc, i) => acc + (i.map_size || 0), 0);
+        const totalCap = items.reduce(
+          (acc, i) => acc + (typeof i.market_cap === 'number' && Number.isFinite(i.market_cap) ? i.market_cap : 0),
+          0
+        );
+        const weightedColor = weightedAverage(items, (i) => i.map_color, false);
+        const weightedReturn = weightedAverage(items, (i) => i.period_return_pct, true);
+        let upCount = 0;
+        let downCount = 0;
+        const matchedStocks: string[] = [];
+        for (const item of items) {
+          const ret = item.period_return_pct;
+          if (typeof ret === 'number' && Number.isFinite(ret)) {
+            if (ret > 0) upCount += 1;
+            else if (ret < 0) downCount += 1;
+          }
+          if (
+            q &&
+            (item.symbol.toLowerCase().includes(q) || String(item.name || '').toLowerCase().includes(q))
+          ) {
+            matchedStocks.push(item.symbol);
+          }
+        }
+        const sectorMatched = !q || sector.toLowerCase().includes(q) || matchedStocks.length > 0;
+        return {
+          sector,
+          items,
+          totalSize,
+          totalCap,
+          weightedColor,
+          weightedReturn,
+          upCount,
+          downCount,
+          topSymbols: sortedBySize.slice(0, 3).map((i) => i.symbol),
+          matchedStocks,
+          sectorMatched,
+        };
+      })
+      .sort((a, b) => b.totalSize - a.totalSize);
+  }, [data?.nodes, deferredHighlight]);
+
+  const activeSector = useMemo(() => {
+    if (grouping !== 'Sector drill-down' || !focusedSector) return null;
+    return sectorSummaries.some((s) => s.sector === focusedSector) ? focusedSector : null;
+  }, [focusedSector, grouping, sectorSummaries]);
+
+  const activeSectorSummary = useMemo(
+    () => (activeSector ? sectorSummaries.find((s) => s.sector === activeSector) || null : null),
+    [activeSector, sectorSummaries]
+  );
+
+  const selectedStock = useMemo(() => {
+    if (!selectedStockSymbol) return null;
+    const nodes = data?.nodes || [];
+    const found = nodes.find((n) => n.symbol === selectedStockSymbol) || null;
+    if (!found) return null;
+    if (activeSector && found.sector_name !== activeSector) return null;
+    return found;
+  }, [activeSector, data?.nodes, selectedStockSymbol]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) {
+        return;
+      }
+      if (selectedStockSymbol) {
+        setSelectedStockSymbol(null);
+      } else if (activeSector) {
+        setFocusedSector(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeSector, selectedStockSymbol]);
+
   const treemapOption = useMemo<echarts.EChartsCoreOption>(() => {
     const nodes = data?.nodes || [];
     const q = deferredHighlight.trim().toLowerCase();
@@ -84,47 +207,85 @@ export function MarketMapPage() {
         if (ratio < 0) return '#67363d';
         return '#233b45';
       }
-      // Sequential blue-teal scale for RSI / Volatility / P/E / Dividend Yield
       if (val > 70) return '#2a7bb5';
       if (val > 40) return '#255c87';
       if (val > 15) return '#1f4463';
       return '#1a3247';
     };
 
-    const makeLeaf = (n: (typeof nodes)[number]) => {
+    const formatMetric = (val: number | null | undefined) => {
+      if (val === null || val === undefined || !Number.isFinite(val)) return '—';
+      return isDiverging ? fmtPercent(val, 1) : fmtNumber(val, 1);
+    };
+
+    const makeLeaf = (n: MapNode) => {
       const matched =
         !q ||
         n.symbol.toLowerCase().includes(q) ||
         (n.sector_name || '').toLowerCase().includes(q) ||
         String(n.name || '').toLowerCase().includes(q);
+      const isSelected = selectedStockSymbol === n.symbol;
       return {
         name: n.symbol,
+        companyName: n.name || '',
         value: [n.map_size, n.map_color],
         price: n.price,
         sector: n.sector_name,
         period_return_pct: n.period_return_pct,
         market_cap: n.market_cap,
-        entityKind: 'stock',
+        pe_ratio: n.pe_ratio,
+        dividend_yield: n.dividend_yield,
+        entityKind: 'stock' as const,
+        cursor: 'pointer',
         itemStyle: {
           color: colorForValue(n.map_color, matched),
-          opacity: matched ? 1 : 0.35,
+          opacity: matched ? 1 : 0.3,
+          borderColor: isSelected ? '#48d5ad' : '#071017',
+          borderWidth: isSelected ? 2.5 : 1,
         },
       };
     };
 
+    const isSectorRoot = grouping === 'Sector drill-down' && !activeSector;
+
     let treeData: unknown[] = [];
-    if (grouping === 'Sector → stock') {
-      const bySector = new Map<string, typeof nodes>();
-      for (const n of nodes) {
-        const list = bySector.get(n.sector_name) || [];
-        list.push(n);
-        bySector.set(n.sector_name, list);
-      }
-      treeData = Array.from(bySector.entries()).map(([sector, items]) => ({
-        name: sector,
-        value: items.reduce((acc, i) => acc + i.map_size, 0),
-        entityKind: 'sector',
-        children: items.map(makeLeaf),
+    if (isSectorRoot) {
+      treeData = sectorSummaries.map((s) => ({
+        name: s.sector,
+        value: [s.totalSize, s.weightedColor],
+        entityKind: 'sector' as const,
+        stockCount: s.items.length,
+        totalCap: s.totalCap,
+        weightedReturn: s.weightedReturn,
+        upCount: s.upCount,
+        downCount: s.downCount,
+        topSymbols: s.topSymbols,
+        matchedStocks: s.matchedStocks,
+        cursor: 'pointer',
+        itemStyle: {
+          color: colorForValue(s.weightedColor, s.sectorMatched),
+          opacity: s.sectorMatched ? 1 : 0.28,
+          borderColor: q && s.matchedStocks.length > 0 ? '#48d5ad' : '#071017',
+          borderWidth: q && s.matchedStocks.length > 0 ? 2 : 1.5,
+        },
+      }));
+    } else if (grouping === 'Sector drill-down' && activeSector) {
+      const sectorItems = nodes.filter((n) => (n.sector_name || 'Unclassified') === activeSector);
+      treeData = sectorItems.map(makeLeaf);
+    } else if (grouping === 'Expanded (Sector → stock)') {
+      treeData = sectorSummaries.map((s) => ({
+        name: s.sector,
+        value: [s.totalSize, s.weightedColor],
+        entityKind: 'sector' as const,
+        stockCount: s.items.length,
+        totalCap: s.totalCap,
+        weightedReturn: s.weightedReturn,
+        upCount: s.upCount,
+        downCount: s.downCount,
+        topSymbols: s.topSymbols,
+        matchedStocks: s.matchedStocks,
+        cursor: 'pointer',
+        children: s.items.map(makeLeaf),
       }));
     } else {
       treeData = nodes.map(makeLeaf);
@@ -133,79 +294,343 @@ export function MarketMapPage() {
     return {
       tooltip: {
         backgroundColor: '#10212b',
-        borderColor: 'rgba(165,195,205,0.2)',
+        borderColor: 'rgba(165,195,205,0.22)',
         textStyle: { color: '#e7f0f3', fontSize: 12 },
         formatter: (info: any) => {
           const d = info?.data;
           if (!d) return '';
-          if (d.entityKind === 'stock') {
+          if (d.entityKind === 'sector') {
+            const matchLine =
+              d.matchedStocks?.length > 0
+                ? `<br/><span style="color:#66e5c0">Matches: ${d.matchedStocks.slice(0, 5).join(', ')}</span>`
+                : '';
             return [
-              `<b>${d.name}</b> · ${d.sector}`,
-              `Price: PKR ${fmtNumber(d.price)}`,
-              `Period return: ${fmtPercent(d.period_return_pct)}`,
-              `${colorBy}: ${fmtNumber(d.value?.[1])}`,
-              `Market cap: ${fmtCompactPKR(d.market_cap)}`,
-            ].join('<br/>');
+              `<b>${d.name}</b> · ${d.stockCount} stocks`,
+              `${colorBy}: ${formatMetric(d.value?.[1])}`,
+              `Weighted return: ${fmtPercent(d.weightedReturn)}`,
+              `Total market cap: ${fmtCompactPKR(d.totalCap)}`,
+              `Breadth: ${d.upCount}↑ / ${d.downCount}↓`,
+              d.topSymbols?.length ? `Top: ${d.topSymbols.join(', ')}` : '',
+              `<span style="color:#66e5c0">Click to open sector inside map</span>${matchLine}`,
+            ]
+              .filter(Boolean)
+              .join('<br/>');
           }
-          return `<b>${d.name}</b><br/>Click to zoom into sector`;
+          return [
+            `<b>${d.name}</b>${d.companyName ? ` · ${d.companyName}` : ''}`,
+            `Sector: ${d.sector}`,
+            `Price: PKR ${fmtNumber(d.price)}`,
+            `Period return: ${fmtPercent(d.period_return_pct)}`,
+            `${colorBy}: ${formatMetric(d.value?.[1])}`,
+            `Market cap: ${fmtCompactPKR(d.market_cap)}`,
+            `<span style="color:#66e5c0">Click to inspect · Double-click to open page</span>`,
+          ].join('<br/>');
         },
       },
       series: [
         {
           type: 'treemap',
-          left: 4,
-          right: 4,
-          top: 34,
+          left: 6,
+          right: 6,
+          top: 6,
           bottom: 6,
           roam: false,
-          nodeClick: 'zoomToNode',
-          breadcrumb: {
-            show: true,
-            top: 4,
-            left: 6,
-            height: 22,
-            emptyItemWidth: 24,
-            itemStyle: {
-              color: '#10222d',
-              borderColor: 'rgba(165,195,205,0.22)',
-              borderWidth: 1,
-              textStyle: { color: '#dce8ed', fontSize: 11 },
-            },
-            emphasis: {
-              itemStyle: {
-                color: '#173242',
-                textStyle: { color: '#48d5ad' },
-              },
-            },
-          },
+          nodeClick: false,
+          breadcrumb: { show: false },
           label: {
             show: true,
+            overflow: 'truncate',
+            lineHeight: 15,
             formatter: (p: any) => {
-              const v = p?.data?.value?.[1];
-              if (v === null || v === undefined) return p.name;
-              return `${p.name}\n${isDiverging ? fmtPercent(v, 1) : fmtNumber(v, 1)}`;
+              const d = p?.data;
+              if (!d) return p.name;
+              const metric = formatMetric(d.value?.[1]);
+              if (d.entityKind === 'sector') {
+                const matchBadge =
+                  q && d.matchedStocks?.length ? ` · ${d.matchedStocks.length} match` : '';
+                return `${d.name}\n${metric} · ${d.stockCount} stocks${matchBadge}`;
+              }
+              return `${d.name}\n${metric}`;
             },
-            fontSize: 10,
+            fontSize: isSectorRoot ? 11 : 10,
+            fontWeight: isSectorRoot ? 600 : 500,
             color: '#eef5f7',
           },
           labelLayout: { hideOverlap: true },
           upperLabel: {
-            show: grouping === 'Sector → stock',
-            height: 19,
-            color: '#b8cbd3',
+            show: grouping === 'Expanded (Sector → stock)',
+            height: 20,
+            color: '#c7d9e0',
             fontSize: 10,
             backgroundColor: '#0c1821',
           },
           itemStyle: {
             borderColor: '#071017',
-            borderWidth: 1,
-            gapWidth: 1,
+            borderWidth: isSectorRoot ? 2 : 1,
+            gapWidth: isSectorRoot ? 2 : 1,
+          },
+          emphasis: {
+            itemStyle: {
+              borderColor: '#48d5ad',
+              borderWidth: 2,
+            },
           },
           data: treeData,
         },
       ],
     };
-  }, [colorBy, data?.nodes, deferredHighlight, deferredThreshold, grouping, isDiverging]);
+  }, [
+    activeSector,
+    colorBy,
+    data?.nodes,
+    deferredHighlight,
+    deferredThreshold,
+    grouping,
+    isDiverging,
+    sectorSummaries,
+    selectedStockSymbol,
+  ]);
+
+  const tableRows = useMemo(() => {
+    const nodes = data?.nodes || [];
+    if (activeSector) {
+      return nodes.filter((n) => (n.sector_name || 'Unclassified') === activeSector);
+    }
+    return nodes;
+  }, [activeSector, data?.nodes]);
+
+  const matchedSectorsForJump = useMemo(() => {
+    const q = deferredHighlight.trim();
+    if (!q || grouping !== 'Sector drill-down') return [];
+    return sectorSummaries.filter((s) => s.sectorMatched && s.sector !== activeSector).slice(0, 6);
+  }, [activeSector, deferredHighlight, grouping, sectorSummaries]);
+
+  const formatSummaryColorMetric = (val: number | null | undefined) => {
+    if (val === null || val === undefined || !Number.isFinite(val)) return '—';
+    return isDiverging ? fmtPercent(val, 2) : fmtNumber(val, 2);
+  };
+
+  const mapSubHeader = (
+    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+      <div className="flex flex-wrap items-center gap-2">
+        {grouping === 'Sector drill-down' ? (
+          activeSector ? (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  setFocusedSector(null);
+                  setSelectedStockSymbol(null);
+                }}
+                className="inline-flex items-center gap-1 rounded-md border border-[rgba(165,195,205,0.22)] bg-[#10222d] px-2.5 py-1 font-medium text-[#e7f0f3] hover:border-[#48d5ad]/50 hover:text-white transition cursor-pointer"
+              >
+                <ArrowLeft className="w-3.5 h-3.5 text-[#48d5ad]" />
+                All Sectors
+              </button>
+              <ChevronRight className="w-3.5 h-3.5 text-[#647e8a]" />
+              <select
+                aria-label="Switch focused sector"
+                value={activeSector}
+                onChange={(e) => {
+                  setFocusedSector(e.target.value);
+                  setSelectedStockSymbol(null);
+                }}
+                className="h-7 max-w-[240px] rounded-md border border-[#48d5ad]/40 bg-[#10242e] px-2 font-semibold text-[#eef5f7] cursor-pointer"
+              >
+                {sectorSummaries.map((s) => (
+                  <option key={s.sector} value={s.sector}>
+                    {s.sector} ({s.items.length})
+                  </option>
+                ))}
+              </select>
+              {activeSectorSummary && (
+                <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[#9eb4be]">
+                  <span className="rounded-md bg-[#0f202a] px-2 py-0.5 border border-[rgba(165,195,205,0.12)]">
+                    {activeSectorSummary.items.length} stocks
+                  </span>
+                  <span className="rounded-md bg-[#0f202a] px-2 py-0.5 border border-[rgba(165,195,205,0.12)] font-mono-num">
+                    Cap {fmtCompactPKR(activeSectorSummary.totalCap)}
+                  </span>
+                  <span className="rounded-md bg-[#0f202a] px-2 py-0.5 border border-[rgba(165,195,205,0.12)] font-mono-num">
+                    {colorBy}: {formatSummaryColorMetric(activeSectorSummary.weightedColor)}
+                  </span>
+                  <span className="rounded-md bg-[#0f202a] px-2 py-0.5 border border-[rgba(165,195,205,0.12)] font-mono-num">
+                    <span className="text-[#48d5ad]">{activeSectorSummary.upCount}↑</span> /{' '}
+                    <span className="text-rose-400">{activeSectorSummary.downCount}↓</span>
+                  </span>
+                </div>
+              )}
+            </>
+          ) : (
+            <>
+              <span className="inline-flex items-center gap-1.5 rounded-md bg-[#10242e] border border-[#48d5ad]/30 px-2.5 py-1 font-semibold text-[#eef5f7]">
+                <Layers className="w-3.5 h-3.5 text-[#48d5ad]" />
+                All Sectors
+              </span>
+              <span className="text-[11px] text-[#8ca3ae]">
+                {sectorSummaries.length} sectors · {data?.nodes.length || 0} stocks · Click any sector block to open inside map
+              </span>
+            </>
+          )
+        ) : (
+          <span className="text-[11px] text-[#8ca3ae]">
+            {grouping === 'Expanded (Sector → stock)'
+              ? 'Expanded sector view · Click any sector header to drill in, or click a stock to inspect'
+              : `Flat stock view · ${data?.nodes.length || 0} equities`}
+          </span>
+        )}
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2">
+        {grouping === 'Sector drill-down' && !activeSector && sectorSummaries.length > 0 && (
+          <select
+            aria-label="Open a sector inside map"
+            value=""
+            onChange={(e) => {
+              if (e.target.value) {
+                setFocusedSector(e.target.value);
+                setSelectedStockSymbol(null);
+              }
+            }}
+            className="h-7 rounded-md border border-[rgba(165,195,205,0.2)] bg-[#0c1821] px-2 text-[11px] text-[#c7d7de] cursor-pointer"
+          >
+            <option value="">Open sector in map…</option>
+            {sectorSummaries.map((s) => (
+              <option key={s.sector} value={s.sector}>
+                {s.sector} ({s.items.length})
+              </option>
+            ))}
+          </select>
+        )}
+
+        {matchedSectorsForJump.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1">
+            <span className="text-[11px] text-[#8ca3ae]">Jump:</span>
+            {matchedSectorsForJump.slice(0, 3).map((s) => (
+              <button
+                key={s.sector}
+                type="button"
+                onClick={() => {
+                  setFocusedSector(s.sector);
+                  setSelectedStockSymbol(s.matchedStocks[0] || null);
+                }}
+                className="rounded-md border border-[#48d5ad]/35 bg-[#48d5ad]/10 px-2 py-0.5 text-[11px] font-medium text-[#66e5c0] hover:bg-[#48d5ad]/20 cursor-pointer"
+              >
+                {s.sector}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {activeSector && (
+          <>
+            <button
+              type="button"
+              onClick={() => toggleCompare('sector', activeSector)}
+              className="h-7 inline-flex items-center gap-1 rounded-md border border-[rgba(165,195,205,0.22)] bg-[#0b1720] px-2.5 text-[11px] text-[#e7f0f3] hover:border-[#48d5ad]/45 cursor-pointer"
+            >
+              {hasInCompare('sector', activeSector) ? (
+                <>
+                  <Check className="w-3.5 h-3.5 text-[#48d5ad]" /> In Compare
+                </>
+              ) : (
+                <>
+                  <Plus className="w-3.5 h-3.5" /> Compare Sector
+                </>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate(`/sectors/${encodeURIComponent(activeSector)}`)}
+              className="h-7 inline-flex items-center gap-1 rounded-md bg-[#48d5ad] px-2.5 text-[11px] font-semibold text-[#061318] hover:bg-[#5ee2bc] cursor-pointer"
+            >
+              Sector Page <ExternalLink className="w-3 h-3" />
+            </button>
+          </>
+        )}
+      </div>
+    </div>
+  );
+
+  const mapFooter = selectedStock ? (
+    <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+        <div className="flex items-center gap-2">
+          <strong className="text-sm text-[#eef5f7]">{selectedStock.symbol}</strong>
+          {selectedStock.name && <span className="text-[#9eb4be]">{selectedStock.name}</span>}
+          <span className="rounded bg-[#11232f] px-1.5 py-0.5 text-[10px] text-[#8ca3ae]">
+            {selectedStock.sector_name}
+          </span>
+        </div>
+        <div className="flex flex-wrap items-center gap-3 text-[11px] text-[#b8cbd3] font-mono-num">
+          <span>PKR {fmtNumber(selectedStock.price)}</span>
+          <span
+            className={
+              (selectedStock.period_return_pct ?? 0) > 0
+                ? 'text-[#48d5ad]'
+                : (selectedStock.period_return_pct ?? 0) < 0
+                  ? 'text-rose-400'
+                  : 'text-[#b8cbd3]'
+            }
+          >
+            {fmtPercent(selectedStock.period_return_pct)}
+          </span>
+          <span>Cap {fmtCompactPKR(selectedStock.market_cap)}</span>
+          {selectedStock.pe_ratio !== null && selectedStock.pe_ratio !== undefined && (
+            <span>P/E {fmtNumber(selectedStock.pe_ratio, 1)}</span>
+          )}
+          {selectedStock.dividend_yield !== null && selectedStock.dividend_yield !== undefined && (
+            <span>Div {fmtPercent(selectedStock.dividend_yield, 1)}</span>
+          )}
+        </div>
+      </div>
+
+      <div className="flex items-center gap-2">
+        {grouping !== 'Sector drill-down' && selectedStock.sector_name && (
+          <button
+            type="button"
+            onClick={() => {
+              setGrouping('Sector drill-down');
+              setFocusedSector(selectedStock.sector_name);
+            }}
+            className="h-7 px-2.5 rounded-md border border-[rgba(165,195,205,0.22)] bg-[#0b1720] text-[#e7f0f3] hover:border-[#48d5ad]/45 cursor-pointer"
+          >
+            Open {selectedStock.sector_name}
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={() => navigate(`/stocks/${encodeURIComponent(selectedStock.symbol)}`)}
+          className="h-7 inline-flex items-center gap-1 px-3 rounded-md bg-[#48d5ad] text-[#061318] font-semibold hover:bg-[#5ee2bc] cursor-pointer"
+        >
+          Open {selectedStock.symbol} <ExternalLink className="w-3 h-3" />
+        </button>
+        <button
+          type="button"
+          onClick={() => toggleCompare('stock', selectedStock.symbol)}
+          className="h-7 inline-flex items-center gap-1 px-3 rounded-md border border-[rgba(165,195,205,0.22)] bg-[#0b1720] text-[#e7f0f3] hover:border-[#48d5ad]/45 cursor-pointer"
+        >
+          {hasInCompare('stock', selectedStock.symbol) ? (
+            <>
+              <Check className="w-3.5 h-3.5 text-[#48d5ad]" /> In Compare
+            </>
+          ) : (
+            <>
+              <Plus className="w-3.5 h-3.5" /> Add to Compare
+            </>
+          )}
+        </button>
+        <button
+          type="button"
+          onClick={() => setSelectedStockSymbol(null)}
+          aria-label="Clear selected stock"
+          className="text-[#8ca3ae] hover:text-white cursor-pointer"
+        >
+          <X className="w-4 h-4" />
+        </button>
+      </div>
+    </div>
+  ) : undefined;
 
   return (
     <div className="space-y-5">
@@ -220,7 +645,7 @@ export function MarketMapPage() {
             )}
           </div>
           <p className="text-xs text-[#8ca3ae] mt-0.5">
-            Treemap sized by {sizeBy.toLowerCase()} and colored by {colorBy.toLowerCase()} · Click any sector to zoom in or click a tile to inspect
+            Treemap sized by {sizeBy.toLowerCase()} and colored by {colorBy.toLowerCase()} · Click a sector to open it inside the map
           </p>
         </div>
       </div>
@@ -272,14 +697,21 @@ export function MarketMapPage() {
         </label>
 
         <label className="space-y-1">
-          <span className="text-[#8ca3ae]">Group blocks</span>
+          <span className="text-[#8ca3ae]">Map mode</span>
           <select
             value={grouping}
-            onChange={(e) => setGrouping(e.target.value as 'Sector → stock' | 'All stocks')}
+            onChange={(e) => {
+              const next = e.target.value as MapGrouping;
+              setGrouping(next);
+              if (next !== 'Sector drill-down') {
+                setFocusedSector(null);
+              }
+            }}
             className="w-full h-8 rounded-lg border border-[rgba(165,195,205,0.18)] bg-[#09141c] px-2.5 text-[#e7f0f3]"
           >
-            <option value="Sector → stock">Sector → stock</option>
-            <option value="All stocks">All stocks</option>
+            <option value="Sector drill-down">Sector drill-down (clickable)</option>
+            <option value="Expanded (Sector → stock)">Expanded (Sector → stock)</option>
+            <option value="All stocks">All stocks (flat)</option>
           </select>
         </label>
 
@@ -325,67 +757,51 @@ export function MarketMapPage() {
       ) : (
         <>
           <EChartBox
+            title={activeSector ? `Sector Map · ${activeSector}` : 'Interactive PSX Sector Map'}
+            subtitle={
+              activeSector
+                ? `Constituents inside ${activeSector} · Click a stock to inspect, double-click to open`
+                : grouping === 'Sector drill-down'
+                  ? 'Click any sector tile to open its stocks inside the map'
+                  : 'Click a tile to inspect · Click a sector header to focus it'
+            }
             option={treemapOption}
-            height="clamp(360px, 64vh, 680px)"
-            filename="psx-market-map"
+            height="clamp(380px, 64vh, 680px)"
+            filename={activeSector ? `psx-map-${activeSector.toLowerCase().replace(/\s+/g, '-')}` : 'psx-market-map'}
+            subHeader={mapSubHeader}
+            footer={mapFooter}
             onPointClick={(params: any) => {
               const kind = params?.data?.entityKind;
               const name = params?.data?.name;
-              if (kind && name) setSelected({ kind, value: name });
+              if (!kind || !name) return;
+              if (kind === 'sector') {
+                setGrouping('Sector drill-down');
+                setFocusedSector(name);
+                setSelectedStockSymbol(null);
+              } else if (kind === 'stock') {
+                setSelectedStockSymbol((prev) => (prev === name ? null : name));
+              }
+            }}
+            onPointDoubleClick={(params: any) => {
+              const kind = params?.data?.entityKind;
+              const name = params?.data?.name;
+              if (kind === 'stock' && name) {
+                navigate(`/stocks/${encodeURIComponent(name)}`);
+              }
             }}
           />
 
-          {selected && (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#48d5ad]/35 bg-[#10242e] px-4 py-2.5 text-xs">
-              <span>
-                Selected {selected.kind}: <strong className="text-white">{selected.value}</strong>
-              </span>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() =>
-                    navigate(
-                      selected.kind === 'stock'
-                        ? `/stocks/${encodeURIComponent(selected.value)}`
-                        : `/sectors/${encodeURIComponent(selected.value)}`
-                    )
-                  }
-                  className="h-7 px-3 rounded-md bg-[#48d5ad] text-[#061318] font-semibold hover:bg-[#5ee2bc] cursor-pointer"
-                >
-                  Open {selected.value}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => toggleCompare(selected.kind, selected.value)}
-                  className="h-7 inline-flex items-center gap-1 px-3 rounded-md border border-[rgba(165,195,205,0.22)] bg-[#0b1720] text-[#e7f0f3] cursor-pointer"
-                >
-                  {hasInCompare(selected.kind, selected.value) ? (
-                    <>
-                      <Check className="w-3.5 h-3.5 text-[#48d5ad]" /> In Compare
-                    </>
-                  ) : (
-                    <>
-                      <Plus className="w-3.5 h-3.5" /> Add to Compare
-                    </>
-                  )}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSelected(null)}
-                  className="text-[#8ca3ae] hover:text-white cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
-          )}
-
           <DataTable
-            title="Map Constituents"
-            rows={data?.nodes || []}
+            title={activeSector ? `${activeSector} Constituents` : 'Map Constituents'}
+            subtitle={
+              activeSector
+                ? `Showing ${tableRows.length} stocks inside ${activeSector}`
+                : `All ${tableRows.length} stocks in current map universe`
+            }
+            rows={tableRows}
             columns={MAP_TABLE_COLUMNS}
             defaultPageSize={25}
-            filename="psx-map-constituents"
+            filename={activeSector ? `psx-map-${activeSector.toLowerCase()}` : 'psx-map-constituents'}
           />
           <p className="text-xs text-[#78909c]">
             The PSX public source does not expose a consistent industry hierarchy, so the map groups by sector and stock.
