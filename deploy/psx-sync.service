@@ -1,0 +1,18 @@
+[Unit]
+Description=PSX Market Explorer background sync and snapshot daemon
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/rixx/Projects/Personal/PakistanStock
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/home/rixx/Projects/Personal/PakistanStock/.venv/bin/python -m pakistan_stock.sync_daemon
+Restart=on-failure
+RestartSec=30
+TimeoutStopSec=30
+StandardOutput=append:/home/rixx/Projects/Personal/PakistanStock/data/psx-sync.log
+StandardError=append:/home/rixx/Projects/Personal/PakistanStock/data/psx-sync.log
+
+[Install]
+WantedBy=default.target
