@@ -7,6 +7,7 @@ import { api } from '../api';
 import { DataTable, type TableColumn } from '../components/DataTable';
 import { EChartBox } from '../components/EChartBox';
 import { useAppState } from '../state/AppStateContext';
+import { useCompactLayout } from '../utils/useCompactLayout';
 
 const SUMMARY_COLS: TableColumn[] = [
   { key: 'entity', label: 'Entity' },
@@ -26,13 +27,14 @@ export function ComparePage() {
     removeFromCompare,
     clearCompare,
   } = useAppState();
+  const isCompact = useCompactLayout();
 
   const [weighting, setWeighting] = useState<'equal' | 'cap'>('equal');
   const [pickerValue, setPickerValue] = useState('');
 
   const entityTokens = useMemo(() => compareTray.map((i) => i.token), [compareTray]);
 
-  const { data, isLoading, error } = useQuery({
+  const { data, isLoading, isFetching, error } = useQuery({
     queryKey: [
       'compare',
       entityTokens.join(','),
@@ -63,7 +65,7 @@ export function ComparePage() {
           borderColor: 'rgba(165,195,205,0.2)',
           textStyle: { color: '#e7f0f3', fontSize: 11 },
         },
-        grid: { left: 170, right: 24, top: 20, bottom: 26 },
+        grid: { left: isCompact ? 105 : 170, right: isCompact ? 14 : 24, top: 20, bottom: 26 },
         xAxis: {
           type: 'value',
           axisLabel: { color: '#8ca3ae', fontSize: 10, formatter: '{value}%' },
@@ -72,7 +74,12 @@ export function ComparePage() {
         yAxis: {
           type: 'category',
           data: items.map((i) => i.entity),
-          axisLabel: { color: '#dce8ed', fontSize: 11 },
+          axisLabel: {
+            color: '#dce8ed',
+            fontSize: isCompact ? 10 : 11,
+            width: isCompact ? 95 : 155,
+            overflow: 'truncate',
+          },
         },
         series: [
           {
@@ -126,7 +133,7 @@ export function ComparePage() {
       ],
       series,
     };
-  }, [data]);
+  }, [data, isCompact]);
 
   const handleAddToken = () => {
     const idx = pickerValue.indexOf(':');
@@ -143,7 +150,14 @@ export function ComparePage() {
     <div className="space-y-5">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-[#eef5f7]">Compare</h1>
+          <div className="flex items-center gap-2.5">
+            <h1 className="text-2xl font-bold tracking-tight text-[#eef5f7]">Compare</h1>
+            {isFetching && data && (
+              <span className="rounded-full border border-[#48d5ad]/30 bg-[#48d5ad]/10 px-2 py-0.5 text-[10px] font-medium text-[#66e5c0]">
+                Updating…
+              </span>
+            )}
+          </div>
           <p className="text-xs text-[#8ca3ae] mt-0.5">
             Compare stocks and synthetic sector indices side by side from a 0% baseline
           </p>
@@ -249,9 +263,9 @@ export function ComparePage() {
           The Compare tray is empty. Use the picker above or click <strong className="text-[#58dfb7]">+</strong> on
           any stock, sector, map tile, or table row across the app.
         </div>
-      ) : isLoading ? (
+      ) : isLoading && !data ? (
         <div className="h-[440px] rounded-xl bg-[#10202b] animate-pulse" />
-      ) : error ? (
+      ) : error && !data ? (
         <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-6 text-sm text-rose-200">
           {error instanceof Error ? error.message : 'Comparison failed.'}
         </div>

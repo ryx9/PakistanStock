@@ -9,6 +9,7 @@ import { EChartBox } from '../components/EChartBox';
 import { KpiCard } from '../components/KpiCard';
 import { useAppState } from '../state/AppStateContext';
 import { fmtCompactNumber, fmtCompactPKR, fmtNumber, fmtPercent } from '../utils/format';
+import { useCompactLayout } from '../utils/useCompactLayout';
 
 const SECTOR_RANKING_COLS: TableColumn[] = [
   { key: 'sector_name', label: 'Sector', linkType: 'sector' },
@@ -38,6 +39,7 @@ export function SectorsPage() {
   const decodedSector = sector ? decodeURIComponent(sector) : '';
   const { range, customStart, customEnd, hasInCompare, toggleCompare } = useAppState();
   const navigate = useNavigate();
+  const isCompact = useCompactLayout();
 
   const [weighting, setWeighting] = useState<'equal' | 'cap'>('equal');
   const [benchmark, setBenchmark] = useState('None');
@@ -82,9 +84,26 @@ export function SectorsPage() {
     enabled: Boolean(decodedSector),
   });
 
+  const d = detailQuery.data;
+
+  const leaders = useMemo(
+    () =>
+      [...(d?.constituents || [])]
+        .sort((a, b) => (b.period_return_pct ?? -Infinity) - (a.period_return_pct ?? -Infinity))
+        .slice(0, 5),
+    [d?.constituents]
+  );
+  const laggards = useMemo(
+    () =>
+      [...(d?.constituents || [])]
+        .sort((a, b) => (a.period_return_pct ?? Infinity) - (b.period_return_pct ?? Infinity))
+        .slice(0, 5),
+    [d?.constituents]
+  );
+
   const indexOption = useMemo<echarts.EChartsCoreOption>(() => {
-    const idx = detailQuery.data?.index_series || [];
-    const bench = detailQuery.data?.benchmark_series || [];
+    const idx = d?.index_series || [];
+    const bench = d?.benchmark_series || [];
     const dates = idx.map((p) => p.date);
     const benchMap = new Map(bench.map((p) => [p.date, p.return_pct]));
     const series: echarts.SeriesOption[] = [
@@ -96,12 +115,12 @@ export function SectorsPage() {
         lineStyle: { color: '#48d5ad', width: 2.2 },
       },
     ];
-    if (bench.length && detailQuery.data?.benchmark_label) {
+    if (bench.length && d?.benchmark_label) {
       series.push({
-        name: detailQuery.data.benchmark_label,
+        name: d.benchmark_label,
         type: 'line',
         showSymbol: false,
-        data: dates.map((d) => benchMap.get(d) ?? null),
+        data: dates.map((dt) => benchMap.get(dt) ?? null),
         lineStyle: { color: '#8da4ff', width: 1.8 },
       });
     }
@@ -126,10 +145,10 @@ export function SectorsPage() {
       },
       series,
     };
-  }, [decodedSector, detailQuery.data, weighting]);
+  }, [d, decodedSector, weighting]);
 
   const correlationOption = useMemo<echarts.EChartsCoreOption>(() => {
-    const corr = detailQuery.data?.correlation;
+    const corr = d?.correlation;
     if (!corr || !corr.symbols.length) return {};
     const points: Array<[number, number, number | null]> = [];
     corr.matrix.forEach((row, y) => {
@@ -146,16 +165,16 @@ export function SectorsPage() {
         formatter: (p: any) =>
           `${corr.symbols[p.value[0]]} × ${corr.symbols[p.value[1]]}<br/>Correlation: <b>${p.value[2] ?? '—'}</b>`,
       },
-      grid: { left: 70, right: 24, top: 14, bottom: 56 },
+      grid: { left: isCompact ? 54 : 70, right: isCompact ? 12 : 24, top: 14, bottom: 56 },
       xAxis: {
         type: 'category',
         data: corr.symbols,
-        axisLabel: { color: '#b8cbd3', fontSize: 10, rotate: 45 },
+        axisLabel: { color: '#b8cbd3', fontSize: isCompact ? 9 : 10, rotate: 45 },
       },
       yAxis: {
         type: 'category',
         data: corr.symbols,
-        axisLabel: { color: '#b8cbd3', fontSize: 10 },
+        axisLabel: { color: '#b8cbd3', fontSize: isCompact ? 9 : 10 },
       },
       visualMap: {
         min: -1,
@@ -174,14 +193,14 @@ export function SectorsPage() {
           type: 'heatmap',
           data: points,
           label: {
-            show: corr.symbols.length <= 12,
+            show: corr.symbols.length <= (isCompact ? 8 : 12),
             fontSize: 9,
             color: '#eef5f7',
           },
         },
       ],
     };
-  }, [detailQuery.data?.correlation]);
+  }, [d?.correlation, isCompact]);
 
   if (!decodedSector) {
     const sectors = listQuery.data?.sectors || [];
@@ -189,7 +208,14 @@ export function SectorsPage() {
       <div className="space-y-5">
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
-            <h1 className="text-2xl font-bold tracking-tight text-[#eef5f7]">Sectors</h1>
+            <div className="flex items-center gap-2.5">
+              <h1 className="text-2xl font-bold tracking-tight text-[#eef5f7]">Sectors</h1>
+              {listQuery.isFetching && listQuery.data && (
+                <span className="rounded-full border border-[#48d5ad]/30 bg-[#48d5ad]/10 px-2 py-0.5 text-[10px] font-medium text-[#66e5c0]">
+                  Updating…
+                </span>
+              )}
+            </div>
             <p className="text-xs text-[#8ca3ae] mt-0.5">
               Select any sector for synthetic weighted indices, breadth, correlation, and constituents
             </p>
@@ -212,7 +238,7 @@ export function SectorsPage() {
           )}
         </div>
 
-        {listQuery.isLoading ? (
+        {listQuery.isLoading && !listQuery.data ? (
           <div className="h-96 rounded-xl bg-[#10202b] animate-pulse" />
         ) : (
           <>
@@ -251,22 +277,6 @@ export function SectorsPage() {
     );
   }
 
-  const d = detailQuery.data;
-  const leaders = useMemo(
-    () =>
-      [...(d?.constituents || [])]
-        .sort((a, b) => (b.period_return_pct ?? -Infinity) - (a.period_return_pct ?? -Infinity))
-        .slice(0, 5),
-    [d?.constituents]
-  );
-  const laggards = useMemo(
-    () =>
-      [...(d?.constituents || [])]
-        .sort((a, b) => (a.period_return_pct ?? Infinity) - (b.period_return_pct ?? Infinity))
-        .slice(0, 5),
-    [d?.constituents]
-  );
-
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -282,7 +292,14 @@ export function SectorsPage() {
             <ChevronRight className="w-3.5 h-3.5" />
             <span className="text-[#eef5f7]">{decodedSector}</span>
           </div>
-          <h1 className="text-2xl font-bold tracking-tight text-[#eef5f7]">{decodedSector}</h1>
+          <div className="flex items-center gap-2.5">
+            <h1 className="text-2xl font-bold tracking-tight text-[#eef5f7]">{decodedSector}</h1>
+            {detailQuery.isFetching && d && (
+              <span className="rounded-full border border-[#48d5ad]/30 bg-[#48d5ad]/10 px-2 py-0.5 text-[10px] font-medium text-[#66e5c0]">
+                Updating…
+              </span>
+            )}
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -321,9 +338,9 @@ export function SectorsPage() {
         </div>
       </div>
 
-      {detailQuery.isLoading ? (
+      {detailQuery.isLoading && !d ? (
         <div className="h-96 rounded-xl bg-[#10202b] animate-pulse" />
-      ) : detailQuery.error ? (
+      ) : detailQuery.error && !d ? (
         <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-6 text-sm text-rose-200">
           {detailQuery.error instanceof Error ? detailQuery.error.message : 'Failed to load sector.'}
         </div>

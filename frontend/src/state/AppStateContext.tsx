@@ -66,6 +66,8 @@ interface AppStateValue {
   clearCompare: () => void;
   compareDrawerOpen: boolean;
   setCompareDrawerOpen: (open: boolean) => void;
+  aiDrawerOpen: boolean;
+  setAiDrawerOpen: (open: boolean) => void;
   commandPaletteOpen: boolean;
   setCommandPaletteOpen: (open: boolean) => void;
   refreshBanner: RefreshBanner;
@@ -129,6 +131,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   });
 
   const [compareDrawerOpen, setCompareDrawerOpen] = useState(false);
+  const [aiDrawerOpen, setAiDrawerOpen] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [refreshBanner, setRefreshBanner] = useState<RefreshBanner>({ status: 'idle' });
 
@@ -161,8 +164,15 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     } catch {
       // ignore storage errors
     }
+    const currentUrlCompare = searchParams.get('compare') || '';
+    if (currentUrlCompare === serialized) {
+      return;
+    }
     setSearchParams(
       (prev) => {
+        if ((prev.get('compare') || '') === serialized) {
+          return prev;
+        }
         const next = new URLSearchParams(prev);
         if (serialized) {
           next.set('compare', serialized);
@@ -173,7 +183,8 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       },
       { replace: true }
     );
-  }, [compareTray, setSearchParams]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [compareTray]);
 
   const setRange = useCallback(
     (next: RangePreset) => {
@@ -392,6 +403,8 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         clearCompare,
         compareDrawerOpen,
         setCompareDrawerOpen,
+        aiDrawerOpen,
+        setAiDrawerOpen,
         commandPaletteOpen,
         setCommandPaletteOpen,
         refreshBanner,

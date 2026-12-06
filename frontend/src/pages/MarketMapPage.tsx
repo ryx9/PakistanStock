@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useDeferredValue, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import type * as echarts from 'echarts';
@@ -33,12 +33,15 @@ export function MarketMapPage() {
   const [threshold, setThreshold] = useState(10);
   const [selected, setSelected] = useState<{ kind: 'stock' | 'sector'; value: string } | null>(null);
 
+  const deferredHighlight = useDeferredValue(highlight);
+  const deferredThreshold = useDeferredValue(threshold);
+
   const compareSymbols = useMemo(
     () => compareTray.filter((i) => i.kind === 'stock').map((i) => i.value),
     [compareTray]
   );
 
-  const { data, isLoading, error } = useQuery({
+  const { data, isLoading, isFetching, error } = useQuery({
     queryKey: [
       'market-map',
       universe,
@@ -66,13 +69,13 @@ export function MarketMapPage() {
 
   const treemapOption = useMemo<echarts.EChartsCoreOption>(() => {
     const nodes = data?.nodes || [];
-    const q = highlight.trim().toLowerCase();
+    const q = deferredHighlight.trim().toLowerCase();
 
     const colorForValue = (val: number | null, isMatched: boolean): string => {
       if (!isMatched) return '#16252e';
       if (val === null || val === undefined || !Number.isFinite(val)) return '#223642';
       if (isDiverging) {
-        const ratio = Math.max(-1, Math.min(1, val / Math.max(1, threshold)));
+        const ratio = Math.max(-1, Math.min(1, val / Math.max(1, deferredThreshold)));
         if (ratio > 0.5) return '#1fa97f';
         if (ratio > 0.15) return '#247f69';
         if (ratio > 0) return '#275953';
@@ -144,15 +147,37 @@ export function MarketMapPage() {
               `Market cap: ${fmtCompactPKR(d.market_cap)}`,
             ].join('<br/>');
           }
-          return `<b>${d.name}</b><br/>Click to inspect sector`;
+          return `<b>${d.name}</b><br/>Click to zoom into sector`;
         },
       },
       series: [
         {
           type: 'treemap',
+          left: 4,
+          right: 4,
+          top: 34,
+          bottom: 6,
           roam: false,
-          nodeClick: false,
-          breadcrumb: { show: false },
+          nodeClick: 'zoomToNode',
+          breadcrumb: {
+            show: true,
+            top: 4,
+            left: 6,
+            height: 22,
+            emptyItemWidth: 24,
+            itemStyle: {
+              color: '#10222d',
+              borderColor: 'rgba(165,195,205,0.22)',
+              borderWidth: 1,
+              textStyle: { color: '#dce8ed', fontSize: 11 },
+            },
+            emphasis: {
+              itemStyle: {
+                color: '#173242',
+                textStyle: { color: '#48d5ad' },
+              },
+            },
+          },
           label: {
             show: true,
             formatter: (p: any) => {
@@ -163,6 +188,7 @@ export function MarketMapPage() {
             fontSize: 10,
             color: '#eef5f7',
           },
+          labelLayout: { hideOverlap: true },
           upperLabel: {
             show: grouping === 'Sector → stock',
             height: 19,
@@ -179,15 +205,22 @@ export function MarketMapPage() {
         },
       ],
     };
-  }, [colorBy, data?.nodes, grouping, highlight, isDiverging, threshold]);
+  }, [colorBy, data?.nodes, deferredHighlight, deferredThreshold, grouping, isDiverging]);
 
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-[#eef5f7]">Market Map</h1>
+          <div className="flex items-center gap-2.5">
+            <h1 className="text-2xl font-bold tracking-tight text-[#eef5f7]">Market Map</h1>
+            {isFetching && data && (
+              <span className="rounded-full border border-[#48d5ad]/30 bg-[#48d5ad]/10 px-2 py-0.5 text-[10px] font-medium text-[#66e5c0]">
+                Updating…
+              </span>
+            )}
+          </div>
           <p className="text-xs text-[#8ca3ae] mt-0.5">
-            Treemap sized by {sizeBy.toLowerCase()} and colored by {colorBy.toLowerCase()}
+            Treemap sized by {sizeBy.toLowerCase()} and colored by {colorBy.toLowerCase()} · Click any sector to zoom in or click a tile to inspect
           </p>
         </div>
       </div>
@@ -277,9 +310,9 @@ export function MarketMapPage() {
         </div>
       )}
 
-      {isLoading ? (
+      {isLoading && !data ? (
         <div className="h-[560px] rounded-xl bg-[#10202b] animate-pulse" />
-      ) : error ? (
+      ) : error && !data ? (
         <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-6 text-sm text-rose-200">
           {error instanceof Error ? error.message : 'Could not build Market Map.'}
         </div>
@@ -293,7 +326,7 @@ export function MarketMapPage() {
         <>
           <EChartBox
             option={treemapOption}
-            height={580}
+            height="clamp(360px, 64vh, 680px)"
             filename="psx-market-map"
             onPointClick={(params: any) => {
               const kind = params?.data?.entityKind;

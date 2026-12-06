@@ -1,9 +1,10 @@
 import { useMemo, useState } from 'react';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import type * as echarts from 'echarts';
-import { Bot, Check, ChevronRight, Plus, Sparkles } from 'lucide-react';
+import { Check, ChevronRight, Plus, Sparkles } from 'lucide-react';
 import { api } from '../api';
+import { AiAnalystPanel } from '../components/AiAnalystPanel';
 import { DataTable, type TableColumn } from '../components/DataTable';
 import { EChartBox } from '../components/EChartBox';
 import { KpiCard } from '../components/KpiCard';
@@ -52,10 +53,7 @@ export function StockViewPage() {
   const [peerSymbol, setPeerSymbol] = useState('None');
   const [bottomTab, setBottomTab] = useState<'seasonality' | 'ohlcv' | 'ai'>('ai');
 
-  const [aiQuestion, setAiQuestion] = useState('Summarize trend, momentum, and notable caveats.');
-  const [aiResult, setAiResult] = useState<{ answer: string; disclaimer: string } | null>(null);
-
-  const { data, isLoading, error } = useQuery({
+  const { data, isLoading, isFetching, error } = useQuery({
     queryKey: [
       'stock-detail',
       activeSymbol,
@@ -71,19 +69,6 @@ export function StockViewPage() {
         end: range === 'Custom' ? customEnd : undefined,
         peer: peerSymbol !== 'None' ? peerSymbol : undefined,
       }),
-  });
-
-  const aiMutation = useMutation({
-    mutationFn: () =>
-      api.analyzeStock(activeSymbol, {
-        question: aiQuestion,
-        range,
-        start: range === 'Custom' ? customStart : undefined,
-        end: range === 'Custom' ? customEnd : undefined,
-      }),
-    onSuccess: (res) => {
-      setAiResult({ answer: res.answer, disclaimer: res.disclaimer });
-    },
   });
 
   const toggleOverlay = (name: OverlayName) => {
@@ -440,7 +425,7 @@ export function StockViewPage() {
     };
   }, [data?.seasonality]);
 
-  if (isLoading) {
+  if (isLoading && !data) {
     return (
       <div className="space-y-4 animate-pulse">
         <div className="h-10 w-64 rounded-lg bg-[#10202b]" />
@@ -454,7 +439,7 @@ export function StockViewPage() {
     );
   }
 
-  if (error) {
+  if (error && !data) {
     return (
       <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-6 text-sm text-rose-200">
         {error instanceof Error ? error.message : 'Failed to load stock details.'}
@@ -492,6 +477,11 @@ export function StockViewPage() {
           <div className="flex flex-wrap items-baseline gap-3">
             <h1 className="text-2xl font-bold tracking-tight text-[#eef5f7]">{data.symbol}</h1>
             <span className="text-sm text-[#9cb1bb]">{data.name}</span>
+            {isFetching && (
+              <span className="rounded-full border border-[#48d5ad]/30 bg-[#48d5ad]/10 px-2 py-0.5 text-[10px] font-medium text-[#66e5c0]">
+                Updating…
+              </span>
+            )}
           </div>
         </div>
 
@@ -800,67 +790,7 @@ export function StockViewPage() {
             </div>
 
             <div className="p-4">
-              {bottomTab === 'ai' && (
-                <div className="space-y-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <p className="text-xs text-[#8ca3ae]">
-                      Runs only when requested. Sends a compact summary of {data.symbol}&apos;s latest indicators and
-                      your question to Groq (with automatic key rotation).
-                    </p>
-                    <div className="flex flex-wrap gap-1.5">
-                      {[
-                        'Summarize trend, momentum, and notable caveats.',
-                        'Compare moving average alignment (SMA 20/50/200) and RSI-14.',
-                        'Assess recent realized volatility and drawdown risk.',
-                      ].map((preset) => (
-                        <button
-                          key={preset}
-                          type="button"
-                          onClick={() => setAiQuestion(preset)}
-                          className="rounded-md border border-[rgba(165,195,205,0.16)] bg-[#09141c] px-2 py-1 text-[11px] text-[#9cb1bb] hover:text-white cursor-pointer"
-                        >
-                          {preset.slice(0, 34)}…
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="flex flex-col sm:flex-row gap-2.5">
-                    <textarea
-                      rows={2}
-                      value={aiQuestion}
-                      onChange={(e) => setAiQuestion(e.target.value)}
-                      className="flex-1 rounded-lg border border-[rgba(165,195,205,0.18)] bg-[#09141c] px-3 py-2 text-xs text-[#eef5f7] focus:outline-none focus:border-[#48d5ad]/60"
-                    />
-                    <button
-                      type="button"
-                      disabled={aiMutation.isPending || !aiQuestion.trim()}
-                      onClick={() => aiMutation.mutate()}
-                      className="sm:w-44 h-10 self-end inline-flex items-center justify-center gap-2 rounded-lg bg-[#48d5ad] px-4 text-xs font-semibold text-[#061318] hover:bg-[#5ee2bc] disabled:opacity-50 cursor-pointer"
-                    >
-                      <Bot className="w-4 h-4" />
-                      {aiMutation.isPending ? 'Analyzing…' : 'Generate Analysis'}
-                    </button>
-                  </div>
-
-                  {aiMutation.isError && (
-                    <div className="rounded-lg border border-rose-500/35 bg-rose-500/10 p-3 text-xs text-rose-200">
-                      {aiMutation.error instanceof Error ? aiMutation.error.message : 'AI analysis failed.'}
-                    </div>
-                  )}
-
-                  {aiResult && (
-                    <div className="rounded-xl border border-[#48d5ad]/30 bg-[#09141c] p-4 space-y-2">
-                      <div className="text-xs text-[#e7f0f3] whitespace-pre-wrap leading-relaxed">
-                        {aiResult.answer}
-                      </div>
-                      <div className="text-[11px] text-[#78909c] pt-1 border-t border-[rgba(165,195,205,0.1)]">
-                        {aiResult.disclaimer}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
+              {bottomTab === 'ai' && <AiAnalystPanel scope="stock" symbol={data.symbol} />}
 
               {bottomTab === 'seasonality' && (
                 <EChartBox

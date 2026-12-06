@@ -3,10 +3,29 @@ from __future__ import annotations
 import pandas as pd
 
 
+def sanitize_ohlc(prices: pd.DataFrame) -> pd.DataFrame:
+    """Clean non-positive OHLC artifacts (e.g. open/high/low == 0 on thin EOD bars) using close."""
+    if prices.empty or "close" not in prices:
+        return prices.copy()
+    frame = prices.copy()
+    close = pd.to_numeric(frame["close"], errors="coerce")
+    frame["close"] = close
+    for col in ("open", "high", "low"):
+        if col in frame:
+            vals = pd.to_numeric(frame[col], errors="coerce")
+            vals = vals.where(vals > 0, close)
+            frame[col] = vals
+    if "high" in frame:
+        frame["high"] = frame[["high", "close"]].max(axis=1)
+    if "low" in frame:
+        frame["low"] = frame[["low", "close"]].min(axis=1)
+    return frame
+
+
 def add_indicators(prices: pd.DataFrame) -> pd.DataFrame:
     if prices.empty:
         return prices.copy()
-    result = prices.sort_values("date").copy()
+    result = sanitize_ohlc(prices.sort_values("date"))
     result["daily_return_pct"] = result["close"].pct_change() * 100
     result["sma_20"] = result["close"].rolling(20, min_periods=1).mean()
     result["sma_50"] = result["close"].rolling(50, min_periods=1).mean()
@@ -42,8 +61,10 @@ def summarize(prices: pd.DataFrame) -> dict[str, float | int | None]:
         return {"sessions": 0, "latest_close": None, "change_pct": None, "volatility_pct": None}
     close = prices.sort_values("date")["close"].dropna()
     returns = close.pct_change().dropna()
+    clean_returns = returns[returns.abs() <= 0.5]
+    vol_source = clean_returns if len(clean_returns) > 1 else returns
     change = (close.iloc[-1] / close.iloc[0] - 1) * 100 if len(close) > 1 else None
-    volatility = returns.std() * (252**0.5) * 100 if len(returns) > 1 else None
+    volatility = vol_source.std() * (252**0.5) * 100 if len(vol_source) > 1 else None
     return {
         "sessions": int(len(close)),
         "latest_close": float(close.iloc[-1]),

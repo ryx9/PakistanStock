@@ -1,4 +1,4 @@
-import { NavLink, useNavigate } from 'react-router-dom';
+import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   Activity,
   BarChart3,
@@ -10,12 +10,14 @@ import {
   Link2,
   RefreshCw,
   Search,
+  Sparkles,
   Trash2,
   TrendingUp,
   X,
 } from 'lucide-react';
 import { useAppState } from '../state/AppStateContext';
-import { RANGE_OPTIONS } from '../types';
+import { RANGE_OPTIONS, type AiScope } from '../types';
+import { AiAnalystPanel } from './AiAnalystPanel';
 import { CommandPalette } from './CommandPalette';
 
 const NAV_ITEMS = [
@@ -42,6 +44,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
     clearCompare,
     compareDrawerOpen,
     setCompareDrawerOpen,
+    aiDrawerOpen,
+    setAiDrawerOpen,
     setCommandPaletteOpen,
     refreshBanner,
     dismissRefreshBanner,
@@ -50,8 +54,28 @@ export function Layout({ children }: { children: React.ReactNode }) {
   } = useAppState();
 
   const navigate = useNavigate();
+  const location = useLocation();
   const freshnessLabel = health.data?.freshness?.label || 'Loading market status…';
   const isRefreshing = refreshBanner.status === 'running' || refreshBanner.status === 'queued';
+
+  const aiContext = (() => {
+    const path = location.pathname;
+    if (path.startsWith('/stocks/')) {
+      const sym = decodeURIComponent(path.slice('/stocks/'.length).split('/')[0] || 'OGDC').toUpperCase();
+      return { scope: 'stock' as AiScope, symbol: sym };
+    }
+    if (path.startsWith('/sectors/')) {
+      const sec = decodeURIComponent(path.slice('/sectors/'.length));
+      return { scope: 'sector' as AiScope, sector: sec || undefined };
+    }
+    if (path.startsWith('/sectors')) {
+      return { scope: 'sector' as AiScope };
+    }
+    if (path.startsWith('/compare')) {
+      return { scope: 'compare' as AiScope, entities: compareTray.map((item) => item.token) };
+    }
+    return { scope: 'market' as AiScope };
+  })();
 
   return (
     <div className="min-h-screen flex flex-col">
@@ -110,6 +134,19 @@ export function Layout({ children }: { children: React.ReactNode }) {
                 <kbd className="hidden sm:inline-block rounded bg-[#142632] px-1.5 py-0.5 text-[10px] font-mono-num text-[#8ca3ae]">
                   ⌘K
                 </kbd>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setAiDrawerOpen(true)}
+                className={`h-8 inline-flex items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition cursor-pointer ${
+                  aiDrawerOpen
+                    ? 'border-[#48d5ad]/55 bg-[#48d5ad]/18 text-[#66e5c0]'
+                    : 'border-[rgba(165,195,205,0.18)] bg-[#0c1922] text-[#b8cbd3] hover:text-white hover:border-[#48d5ad]/45'
+                }`}
+              >
+                <Sparkles className="w-3.5 h-3.5 text-[#48d5ad]" />
+                <span className="hidden sm:inline">AI Analyst</span>
               </button>
 
               <button
@@ -330,6 +367,50 @@ export function Layout({ children }: { children: React.ReactNode }) {
                   <Trash2 className="w-4 h-4" />
                 </button>
               )}
+            </div>
+          </aside>
+        </div>
+      )}
+
+      {/* AI Analyst Slide-over Drawer */}
+      {aiDrawerOpen && (
+        <div
+          className="fixed inset-0 z-50 flex justify-end bg-black/55 backdrop-blur-[2px]"
+          onClick={() => setAiDrawerOpen(false)}
+        >
+          <aside
+            className="w-full max-w-xl bg-[#0b1720] border-l border-[rgba(165,195,205,0.18)] h-full flex flex-col shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-4 py-3.5 border-b border-[rgba(165,195,205,0.12)]">
+              <div className="flex items-center gap-2">
+                <div className="w-7 h-7 rounded-lg bg-[#48d5ad]/15 border border-[#48d5ad]/30 flex items-center justify-center text-[#58dfb7]">
+                  <Sparkles className="w-4 h-4" />
+                </div>
+                <div>
+                  <h2 className="text-sm font-semibold text-[#eef5f7]">PSX AI Analyst</h2>
+                  <p className="text-[11px] text-[#8ca3ae]">
+                    Context-aware quantitative Q&amp;A (runs only when sent)
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAiDrawerOpen(false)}
+                className="text-[#8ca3ae] hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 min-h-0 p-4 flex flex-col">
+              <AiAnalystPanel
+                scope={aiContext.scope}
+                symbol={aiContext.symbol}
+                sector={aiContext.sector}
+                entities={aiContext.entities}
+                compact
+              />
             </div>
           </aside>
         </div>

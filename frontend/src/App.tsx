@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, keepPreviousData } from '@tanstack/react-query';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { Layout } from './components/Layout';
 import { ComparePage } from './pages/ComparePage';
@@ -13,9 +13,12 @@ import { AppStateProvider } from './state/AppStateContext';
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
-      staleTime: 45_000,
+      staleTime: 5 * 60_000,
+      gcTime: 15 * 60_000,
       retry: 1,
       refetchOnWindowFocus: false,
+      refetchOnReconnect: false,
+      placeholderData: keepPreviousData,
     },
   },
 });

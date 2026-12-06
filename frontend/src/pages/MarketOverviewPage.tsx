@@ -9,6 +9,7 @@ import { EChartBox } from '../components/EChartBox';
 import { KpiCard } from '../components/KpiCard';
 import { useAppState } from '../state/AppStateContext';
 import { fmtNumber, fmtPercent } from '../utils/format';
+import { useCompactLayout } from '../utils/useCompactLayout';
 
 const MOVER_COLUMNS: TableColumn[] = [
   { key: 'symbol', label: 'Symbol', linkType: 'stock' },
@@ -23,6 +24,7 @@ const MOVER_COLUMNS: TableColumn[] = [
 export function MarketOverviewPage() {
   const { range, customStart, customEnd, compareTray, hasInCompare, toggleCompare } = useAppState();
   const navigate = useNavigate();
+  const isCompact = useCompactLayout();
 
   const [universe, setUniverse] = useState('All PSX equities');
   const [breadthFilter, setBreadthFilter] = useState('All stocks');
@@ -45,7 +47,7 @@ export function MarketOverviewPage() {
     [compareTray]
   );
 
-  const { data, isLoading, error } = useQuery({
+  const { data, isLoading, isFetching, error } = useQuery({
     queryKey: [
       'overview',
       universe,
@@ -215,7 +217,7 @@ export function MarketOverviewPage() {
         borderColor: 'rgba(165,195,205,0.2)',
         textStyle: { color: '#e7f0f3', fontSize: 11 },
       },
-      grid: { left: 195, right: 26, top: 14, bottom: 26 },
+      grid: { left: isCompact ? 118 : 195, right: isCompact ? 14 : 26, top: 14, bottom: 26 },
       xAxis: {
         type: 'value',
         splitLine: { lineStyle: { color: 'rgba(165,195,205,0.1)' } },
@@ -226,8 +228,8 @@ export function MarketOverviewPage() {
         data: sectors.map((s) => s.sector_name),
         axisLabel: {
           color: '#c7d7de',
-          fontSize: 10,
-          width: 180,
+          fontSize: isCompact ? 9 : 10,
+          width: isCompact ? 108 : 180,
           overflow: 'truncate',
         },
         axisLine: { lineStyle: { color: 'rgba(165,195,205,0.18)' } },
@@ -249,7 +251,7 @@ export function MarketOverviewPage() {
         },
       ],
     };
-  }, [data?.sector_performance, sectorMetric]);
+  }, [data?.sector_performance, isCompact, sectorMetric]);
 
   const treemapOption = useMemo<echarts.EChartsCoreOption>(() => {
     const nodes = data?.treemap_preview || [];
@@ -298,15 +300,37 @@ export function MarketOverviewPage() {
           if (d.entityKind === 'stock') {
             return `<b>${d.name}</b> (${d.sector})<br/>Price: PKR ${fmtNumber(d.price)}<br/>Return: ${fmtPercent(d.value?.[1])}`;
           }
-          return `<b>${d.name}</b><br/>Click to inspect sector`;
+          return `<b>${d.name}</b><br/>Click to zoom into sector`;
         },
       },
       series: [
         {
           type: 'treemap',
+          left: 4,
+          right: 4,
+          top: 32,
+          bottom: 6,
           roam: false,
-          nodeClick: false,
-          breadcrumb: { show: false },
+          nodeClick: 'zoomToNode',
+          breadcrumb: {
+            show: true,
+            top: 3,
+            left: 6,
+            height: 21,
+            emptyItemWidth: 24,
+            itemStyle: {
+              color: '#10222d',
+              borderColor: 'rgba(165,195,205,0.22)',
+              borderWidth: 1,
+              textStyle: { color: '#dce8ed', fontSize: 11 },
+            },
+            emphasis: {
+              itemStyle: {
+                color: '#173242',
+                textStyle: { color: '#48d5ad' },
+              },
+            },
+          },
           label: {
             show: true,
             formatter: (p: any) => {
@@ -316,6 +340,7 @@ export function MarketOverviewPage() {
             fontSize: 10,
             color: '#eef5f7',
           },
+          labelLayout: { hideOverlap: true },
           upperLabel: {
             show: true,
             height: 18,
@@ -405,7 +430,7 @@ export function MarketOverviewPage() {
     [moverRows, moverTopN]
   );
 
-  if (isLoading) {
+  if (isLoading && !data) {
     return (
       <div className="space-y-4 animate-pulse">
         <div className="h-8 w-56 rounded-lg bg-[#10202b]" />
@@ -419,7 +444,7 @@ export function MarketOverviewPage() {
     );
   }
 
-  if (error) {
+  if (error && !data) {
     return (
       <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-6 text-sm text-rose-200">
         Failed to load Market Overview: {error instanceof Error ? error.message : 'Unknown error'}
@@ -440,7 +465,14 @@ export function MarketOverviewPage() {
       {/* Page Title & Controls */}
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-[#eef5f7]">Market Overview</h1>
+          <div className="flex items-center gap-2.5">
+            <h1 className="text-2xl font-bold tracking-tight text-[#eef5f7]">Market Overview</h1>
+            {isFetching && data && (
+              <span className="rounded-full border border-[#48d5ad]/30 bg-[#48d5ad]/10 px-2 py-0.5 text-[10px] font-medium text-[#66e5c0]">
+                Updating…
+              </span>
+            )}
+          </div>
           <p className="text-xs text-[#8ca3ae] mt-0.5">
             Window: <span className="font-mono-num text-[#c7d7de]">{data?.range_start}</span> →{' '}
             <span className="font-mono-num text-[#c7d7de]">{data?.range_end}</span>
@@ -495,7 +527,11 @@ export function MarketOverviewPage() {
       {/* KPI Cards */}
       {stats && (
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
-          <KpiCard label="Board Symbols" value={stats.board_symbols.toLocaleString()} />
+          <KpiCard
+            label="Board Symbols"
+            value={stats.board_symbols.toLocaleString()}
+            subtext={`${stats.active_count.toLocaleString()} active in window`}
+          />
           <KpiCard
             label="Advancers"
             value={stats.up.toLocaleString()}
@@ -585,8 +621,8 @@ export function MarketOverviewPage() {
       <div className="space-y-3">
         <EChartBox
           title="Market Map Preview"
-          subtitle="Sized by market cap, colored by period return · Click any tile to inspect or navigate"
-          height={410}
+          subtitle="Sized by market cap, colored by period return · Click any sector to zoom in or tile to inspect"
+          height="clamp(320px, 46vh, 460px)"
           filename="psx-market-map-preview"
           option={treemapOption}
           onPointClick={(params: any) => {

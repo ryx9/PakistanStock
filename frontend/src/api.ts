@@ -1,4 +1,7 @@
 import type {
+  AiAnalyzeRequest,
+  AiAnalyzeResponse,
+  AiStatusResponse,
   CatalogItem,
   CompareResponse,
   CoverageResponse,
@@ -212,4 +215,13 @@ export const api = {
         only_anomalies: params.onlyAnomalies,
       })}`
     ),
+
+  aiStatus: () => fetchJson<AiStatusResponse>('/api/ai/status'),
+
+  aiAnalyze: (payload: AiAnalyzeRequest) =>
+    fetchJson<AiAnalyzeResponse>('/api/ai/analyze', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
 };

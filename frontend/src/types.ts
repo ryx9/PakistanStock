@@ -361,3 +361,44 @@ export interface CoverageResponse {
   }>;
   debt_tables: Record<string, Array<Record<string, unknown>>>;
 }
+
+export type AiScope = 'stock' | 'sector' | 'compare' | 'market';
+
+export interface AiStatusResponse {
+  configured: boolean;
+  key_count: number;
+  models: string[];
+  default_model: string | null;
+}
+
+export interface AiChatMessage {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+export interface AiAnalyzeRequest {
+  scope: AiScope;
+  symbol?: string;
+  sector?: string;
+  entities?: string[];
+  range: string;
+  start?: string;
+  end?: string;
+  model?: string;
+  messages: AiChatMessage[];
+}
+
+export interface AiAnalyzeResponse {
+  scope: AiScope;
+  context_label: string;
+  answer: string;
+  model: string;
+  usage: {
+    prompt_tokens?: number;
+    completion_tokens?: number;
+    total_tokens?: number;
+    [key: string]: unknown;
+  };
+  disclaimer: string;
+  context_summary: Record<string, unknown>;
+}

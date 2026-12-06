@@ -169,3 +169,336 @@ def test_stock_ai_analysis_endpoint_uses_groq_only_when_called(tmp_path, monkeyp
     res = client.post("/api/stocks/OGDC/analyze", json={"question": "Check trend", "range": "1Y"})
     assert res.status_code == 200
     assert res.json()["answer"] == "Trend is upward."
+    assert res.json()["data_summary"]["technicals_latest"]["rsi_14"] is not None
+
+
+def test_ai_status_and_multiscope_analyze_endpoints(tmp_path, monkeypatch):
+    db_path = _seed_db(tmp_path)
+    monkeypatch.setenv("PSX_DB_PATH", str(db_path))
+    monkeypatch.setenv("GROQ_KEY_1", "gsk_test_dummy_key_1")
+    monkeypatch.delenv("GROQ_KEY_2", raising=False)
+    monkeypatch.delenv("GROQ_KEY_3", raising=False)
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+
+    monkeypatch.setattr(
+        api_module.GroqAnalyzer,
+        "list_chat_models",
+        lambda self, force_refresh=False: ["openai/gpt-oss-120b", "qwen/qwen3.8-27b"],
+    )
+
+    captured: list[dict] = []
+
+    def fake_chat(self, messages, model=None, system_prompt=None, temperature=0.25, max_tokens=1200):
+        captured.append({"messages": messages, "model": model, "system_prompt": system_prompt})
+        return {
+            "answer": "## Analysis\nGrounded reply.",
+            "model": model or "openai/gpt-oss-120b",
+            "usage": {"total_tokens": 128},
+        }
+
+    monkeypatch.setattr(api_module.GroqAnalyzer, "chat", fake_chat)
+
+    client = TestClient(api_module.app)
+
+    status = client.get("/api/ai/status")
+    assert status.status_code == 200
+    status_body = status.json()
+    assert status_body["configured"] is True
+    assert status_body["key_count"] >= 1
+    assert "openai/gpt-oss-120b" in status_body["models"]
+    assert "gsk_test_dummy_key_1" not in status.text
+
+    stock_res = client.post(
+        "/api/ai/analyze",
+        json={
+            "scope": "stock",
+            "symbol": "OGDC",
+            "range": "1Y",
+            "model": "qwen/qwen3.8-27b",
+            "messages": [
+                {"role": "user", "content": "Summarize trend."},
+                {"role": "assistant", "content": "Prior reply."},
+                {"role": "user", "content": "What about peers?"},
+            ],
+        },
+    )
+    assert stock_res.status_code == 200
+    s_body = stock_res.json()
+    assert s_body["model"] == "qwen/qwen3.8-27b"
+    assert s_body["context_summary"]["symbol"] == "OGDC"
+    assert len(s_body["context_summary"]["recent_5_bars"]) == 5
+    assert len(s_body["context_summary"]["top_sector_peers"]) == 1
+    assert len(captured[-1]["messages"]) == 3
+
+    sector_res = client.post(
+        "/api/ai/analyze",
+        json={
+            "scope": "sector",
+            "sector": "OIL & GAS EXPLORATION COMPANIES",
+            "range": "1Y",
+            "messages": [{"role": "user", "content": "Review sector breadth."}],
+        },
+    )
+    assert sector_res.status_code == 200
+    assert sector_res.json()["context_summary"]["summary"]["constituents"] == 2
+
+    compare_res = client.post(
+        "/api/ai/analyze",
+        json={
+            "scope": "compare",
+            "entities": ["stock:OGDC", "sector:CEMENT"],
+            "range": "1Y",
+            "messages": [{"role": "user", "content": "Rank these."}],
+        },
+    )
+    assert compare_res.status_code == 200
+    assert len(compare_res.json()["context_summary"]["compared"]) == 2
+
+    market_res = client.post(
+        "/api/ai/analyze",
+        json={
+            "scope": "market",
+            "range": "1D",
+            "messages": [{"role": "user", "content": "Market breadth?"}],
+        },
+    )
+    assert market_res.status_code == 200
+    assert market_res.json()["context_summary"]["breadth"]["active_count"] == 3
+
+
+def test_groq_analyzer_rotates_keys_and_falls_back_on_404(monkeypatch):
+    from pakistan_stock import llm as llm_module
+
+    monkeypatch.setenv("GROQ_KEY_1", "gsk_dummy_1")
+    monkeypatch.setenv("GROQ_KEY_2", "gsk_dummy_2")
+    monkeypatch.delenv("GROQ_KEY_3", raising=False)
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    llm_module._MODELS_CACHE["expires_at"] = 0.0
+    llm_module._MODELS_CACHE["models"] = []
+
+    class DummyResp:
+        def __init__(self, status_code: int, payload: dict, reason: str = ""):
+            self.status_code = status_code
+            self._payload = payload
+            self.reason = reason
+
+        @property
+        def ok(self) -> bool:
+            return 200 <= self.status_code < 300
+
+        def json(self) -> dict:
+            return self._payload
+
+    calls: list[tuple[str, str]] = []
+
+    def fake_get(url, headers, timeout):
+        return DummyResp(
+            200,
+            {
+                "data": [
+                    {"id": "whisper-large-v3", "active": True},
+                    {"id": "openai/gpt-oss-120b", "active": True},
+                    {"id": "qwen/qwen3.8-27b", "active": True},
+                ]
+            },
+        )
+
+    def fake_post(url, headers, json, timeout):
+        calls.append((json["model"], headers["Authorization"]))
+        if json["model"] == "dead-model":
+            return DummyResp(
+                404,
+                {"error": {"code": "model_not_found", "message": "The model dead-model does not exist"}},
+                "Not Found",
+            )
+        if len(calls) == 2:
+            return DummyResp(429, {"error": {"message": "Rate limit"}}, "Too Many Requests")
+        return DummyResp(
+            200,
+            {
+                "model": json["model"],
+                "choices": [{"message": {"content": "Recovered via fallback."}}],
+                "usage": {"total_tokens": 42},
+            },
+        )
+
+    monkeypatch.setattr(llm_module.requests, "get", fake_get)
+    monkeypatch.setattr(llm_module.requests, "post", fake_post)
+
+    analyzer = llm_module.GroqAnalyzer()
+    models = analyzer.list_chat_models(force_refresh=True)
+    assert "whisper-large-v3" not in models
+    assert models == ["openai/gpt-oss-120b", "qwen/qwen3.8-27b"]
+
+    result = analyzer.chat(
+        messages=[{"role": "user", "content": "Analyze"}],
+        model="dead-model",
+    )
+    assert result["answer"] == "Recovered via fallback."
+    assert result["model"] == "openai/gpt-oss-120b"
+    assert calls[0][0] == "dead-model"
+    assert calls[1][0] == "openai/gpt-oss-120b"
+    assert calls[2][0] == "openai/gpt-oss-120b"
+    assert calls[1][1] != calls[2][1]
+
+
+def test_stat_anomaly_sanitization_and_sector_metrics(tmp_path, monkeypatch):
+    db_path = tmp_path / "anomaly.sqlite3"
+    initialize(db_path)
+
+    universe = pd.DataFrame(
+        [
+            {"symbol": "GOOD1", "name": "Good One", "sector": "LEASING COMPANIES"},
+            {"symbol": "GOOD2", "name": "Good Two", "sector": "LEASING COMPANIES"},
+            {"symbol": "NOHIST", "name": "No History", "sector": "LEASING COMPANIES"},
+            {"symbol": "OUTLIER", "name": "Outlier Corp", "sector": "POWER"},
+            {"symbol": "NORMAL", "name": "Normal Power", "sector": "POWER"},
+            {"symbol": "SHORT", "name": "Short Rights", "sector": "POWER"},
+        ]
+    )
+    save_universe(universe, db_path)
+
+    dates_30 = pd.date_range("2026-10-01", periods=30, freq="B")
+    for sym, start_px in [("GOOD1", 50.0), ("GOOD2", 80.0), ("NORMAL", 100.0), ("OUTLIER", 20.0)]:
+        lows = [start_px + i - 1.0 for i in range(len(dates_30))]
+        highs = [start_px + i + 2.0 for i in range(len(dates_30))]
+        opens = [start_px + i for i in range(len(dates_30))]
+        if sym == "GOOD1":
+            # Corrupt thin-bar zeros from PSX feed
+            opens[5] = 0.0
+            highs[5] = 0.0
+            lows[5] = 0.0
+        frame = pd.DataFrame(
+            {
+                "date": dates_30,
+                "open": opens,
+                "high": highs,
+                "low": lows,
+                "close": [start_px + i + 0.5 for i in range(len(dates_30))],
+                "volume": [10_000 for _ in range(len(dates_30))],
+                "is_anomaly": [False for _ in range(len(dates_30))],
+            }
+        )
+        save_prices(sym, frame, db_path)
+
+    # Ultra-short 5-session listing should be excluded from 1Y return & 52W extremes when peers have 30 sessions
+    short_dates = pd.date_range("2026-11-20", periods=5, freq="B")
+    save_prices(
+        "SHORT",
+        pd.DataFrame(
+            {
+                "date": short_dates,
+                "open": [1.0, 2.0, 3.0, 4.0, 5.0],
+                "high": [1.5, 2.5, 3.5, 4.5, 5.5],
+                "low": [0.9, 1.9, 2.9, 3.9, 4.9],
+                "close": [1.0, 2.0, 3.0, 4.0, 5.0],
+                "volume": [5_000] * 5,
+                "is_anomaly": [False] * 5,
+            }
+        ),
+        db_path,
+    )
+
+    snapshot = pd.DataFrame(
+        [
+            {
+                "symbol": "GOOD1",
+                "sector_name": "LEASING COMPANIES",
+                "price": 79.5,
+                "change_pct": 1.0,
+                "market_cap": 200_000_000.0,
+                "volume_avg_30d": 10_000.0,
+                "pe_ratio": 6.0,
+                "dividend_yield": 5.0,
+                "free_float": 50_000_000.0,
+                "traded_today": True,
+            },
+            {
+                "symbol": "GOOD2",
+                "sector_name": "LEASING COMPANIES",
+                "price": 109.5,
+                "change_pct": 0.5,
+                "market_cap": 100_000_000.0,
+                "volume_avg_30d": 8_000.0,
+                "pe_ratio": 8.0,
+                "dividend_yield": 4.0,
+                "free_float": 25_000_000.0,
+                "traded_today": True,
+            },
+            {
+                "symbol": "NOHIST",
+                "sector_name": "LEASING COMPANIES",
+                "price": 10.0,
+                "change_pct": -2.0,
+                "market_cap": 10_000_000.0,
+                "volume_avg_30d": 0.0,
+                "pe_ratio": None,
+                "dividend_yield": None,
+                "free_float": 1_000_000.0,
+                "traded_today": False,
+            },
+            {
+                "symbol": "NORMAL",
+                "sector_name": "POWER",
+                "price": 129.5,
+                "change_pct": 1.2,
+                "market_cap": 900_000_000.0,
+                "volume_avg_30d": 50_000.0,
+                "pe_ratio": 7.5,
+                "dividend_yield": 8.0,
+                "free_float": 200_000_000.0,
+                "traded_today": True,
+            },
+            {
+                "symbol": "OUTLIER",
+                "sector_name": "POWER",
+                "price": 49.5,
+                "change_pct": 0.2,
+                "market_cap": 50_000_000.0,
+                "volume_avg_30d": 5_000.0,
+                "pe_ratio": 1572.14,
+                "dividend_yield": 1324.17,
+                "free_float": 10_000_000.0,
+                "traded_today": True,
+            },
+            {
+                "symbol": "SHORT",
+                "sector_name": "POWER",
+                "price": 5.0,
+                "change_pct": 25.0,
+                "market_cap": 5_000_000.0,
+                "volume_avg_30d": 5_000.0,
+                "pe_ratio": None,
+                "dividend_yield": None,
+                "free_float": 1_000_000.0,
+                "traded_today": True,
+            },
+        ]
+    )
+    save_market_snapshot(snapshot, "2026-12-01T10:00:00+00:00", db_path)
+
+    monkeypatch.setenv("PSX_DB_PATH", str(db_path))
+    client = TestClient(api_module.app)
+
+    # 1) Zero OHLC low must not pull 52W low down to 0.0
+    st = client.get("/api/stocks/GOOD1?range=1Y").json()
+    assert st["metrics"]["range_52w_low"] > 40.0
+    assert all(b["low"] > 0 for b in st["bars"])
+
+    # 2) Sector rollup advancing_share_pct ignores NOHIST (2/2 covered up -> 100%, not 66.7%)
+    sectors = client.get("/api/sectors?range=1Y").json()["sectors"]
+    leasing_row = next(s for s in sectors if s["sector_name"] == "LEASING COMPANIES")
+    assert leasing_row["advancing_share_pct"] == 100.0
+
+    # 3) Sector detail excludes outlier P/E & Div Yield and does not mix 1D change into 1Y returns
+    leasing_detail = client.get("/api/sectors/LEASING%20COMPANIES?range=1Y").json()
+    assert leasing_detail["summary"]["advances"] == 2
+    assert leasing_detail["summary"]["declines"] == 0
+    assert leasing_detail["summary"]["advancing_share_pct"] == 100.0
+
+    power_detail = client.get("/api/sectors/POWER?range=1Y").json()
+    assert power_detail["summary"]["avg_pe"] == 7.5
+    assert power_detail["summary"]["avg_dividend_yield"] == 8.0
+    short_member = next(m for m in power_detail["constituents"] if m["symbol"] == "SHORT")
+    assert short_member["period_return_pct"] is None
+    assert short_member["52w_high"] is None

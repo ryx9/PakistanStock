@@ -24,7 +24,7 @@ export function CoveragePage() {
   const [onlyAnomalies, setOnlyAnomalies] = useState(false);
   const [activeDebtKey, setActiveDebtKey] = useState<string>('');
 
-  const { data, isLoading, error } = useQuery({
+  const { data, isLoading, isFetching, error } = useQuery({
     queryKey: ['coverage', query, onlyMissing, onlyAnomalies],
     queryFn: () =>
       api.coverage({
@@ -79,11 +79,11 @@ export function CoveragePage() {
     };
   }, [data?.runs]);
 
-  if (isLoading) {
+  if (isLoading && !data) {
     return <div className="h-96 rounded-xl bg-[#10202b] animate-pulse" />;
   }
 
-  if (error || !data) {
+  if ((error && !data) || !data) {
     return (
       <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-6 text-sm text-rose-200">
         {error instanceof Error ? error.message : 'Failed to load coverage data.'}
@@ -100,7 +100,14 @@ export function CoveragePage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight text-[#eef5f7]">Data &amp; Coverage</h1>
+        <div className="flex items-center gap-2.5">
+          <h1 className="text-2xl font-bold tracking-tight text-[#eef5f7]">Data &amp; Coverage</h1>
+          {isFetching && (
+            <span className="rounded-full border border-[#48d5ad]/30 bg-[#48d5ad]/10 px-2 py-0.5 text-[10px] font-medium text-[#66e5c0]">
+              Updating…
+            </span>
+          )}
+        </div>
         <p className="text-xs text-[#8ca3ae] mt-0.5">
           Local SQLite inventory, sync backfill status, fetch issues, and anomaly-flagged bars
         </p>

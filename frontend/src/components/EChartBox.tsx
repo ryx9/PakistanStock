@@ -4,7 +4,7 @@ import { Camera } from 'lucide-react';
 
 interface EChartBoxProps {
   option: echarts.EChartsCoreOption;
-  height?: number;
+  height?: number | string;
   filename?: string;
   title?: string;
   subtitle?: string;
@@ -38,12 +38,19 @@ export function EChartBox({
       clickHandlerRef.current?.(params);
     });
 
+    let rafId = 0;
     const observer = new ResizeObserver(() => {
-      chart.resize();
+      if (rafId) cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(() => {
+        if (!chart.isDisposed()) {
+          chart.resize();
+        }
+      });
     });
     observer.observe(el);
 
     return () => {
+      if (rafId) cancelAnimationFrame(rafId);
       observer.disconnect();
       chart.dispose();
       chartRef.current = null;
@@ -53,7 +60,7 @@ export function EChartBox({
   useEffect(() => {
     const chart = chartRef.current;
     if (!chart) return;
-    chart.setOption(option, { notMerge: true, lazyUpdate: true });
+    chart.setOption(option, { notMerge: true });
   }, [option]);
 
   const handleDownloadPng = () => {

@@ -43,7 +43,7 @@ export function ScreenerPage() {
   const [returnMin, setReturnMin] = useState(-100);
   const [returnMax, setReturnMax] = useState(1000);
 
-  const { data, isLoading, error } = useQuery({
+  const { data, isLoading, isFetching, error } = useQuery({
     queryKey: [
       'screener',
       range,
@@ -109,7 +109,14 @@ export function ScreenerPage() {
     <div className="space-y-5">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-[#eef5f7]">Screener</h1>
+          <div className="flex items-center gap-2.5">
+            <h1 className="text-2xl font-bold tracking-tight text-[#eef5f7]">Screener</h1>
+            {isFetching && data && (
+              <span className="rounded-full border border-[#48d5ad]/30 bg-[#48d5ad]/10 px-2 py-0.5 text-[10px] font-medium text-[#66e5c0]">
+                Updating…
+              </span>
+            )}
+          </div>
           <p className="text-xs text-[#8ca3ae] mt-0.5">
             Filter the latest PSX snapshot by liquidity, valuation, dividend yield, and selected-range return
           </p>
@@ -276,9 +283,9 @@ export function ScreenerPage() {
         </div>
       </div>
 
-      {isLoading ? (
+      {isLoading && !data ? (
         <div className="h-96 rounded-xl bg-[#10202b] animate-pulse" />
-      ) : error ? (
+      ) : error && !data ? (
         <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-6 text-sm text-rose-200">
           {error instanceof Error ? error.message : 'Screener failed.'}
         </div>
