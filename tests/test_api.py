@@ -502,3 +502,33 @@ def test_stat_anomaly_sanitization_and_sector_metrics(tmp_path, monkeypatch):
     short_member = next(m for m in power_detail["constituents"] if m["symbol"] == "SHORT")
     assert short_member["period_return_pct"] is None
     assert short_member["52w_high"] is None
+
+
+def test_market_map_supports_volume_percentile_magnitude_and_equal_weight(tmp_path, monkeypatch):
+    db_path = _seed_db(tmp_path)
+    monkeypatch.setenv("PSX_DB_PATH", str(db_path))
+    client = TestClient(api_module.app)
+
+    pct_map = client.get("/api/map?range=1Y&size_by=Return%20percentile&color_by=Return%20percentile")
+    assert pct_map.status_code == 200
+    pct_nodes = pct_map.json()["nodes"]
+    assert len(pct_nodes) == 3
+    percentiles = sorted(n["return_percentile"] for n in pct_nodes)
+    assert all(0 < p <= 100 for p in percentiles)
+    assert all(n["map_size"] == n["return_percentile"] for n in pct_nodes)
+    assert all(n["map_color"] == n["return_percentile"] for n in pct_nodes)
+
+    vol_map = client.get("/api/map?range=5D&size_by=30-day%20average%20volume&color_by=Period%20return")
+    assert vol_map.status_code == 200
+    vol_nodes = {n["symbol"]: n for n in vol_map.json()["nodes"]}
+    assert vol_nodes["OGDC"]["map_size"] == 120_000.0
+    assert vol_nodes["PPL"]["map_size"] == 95_000.0
+
+    mag_map = client.get("/api/map?range=1Y&size_by=Return%20magnitude%20(%25)&color_by=Period%20return")
+    assert mag_map.status_code == 200
+    assert all(n["map_size"] >= 0.05 for n in mag_map.json()["nodes"])
+
+    eq_map = client.get("/api/map?range=1D&size_by=Equal%20weight&color_by=Daily%20change")
+    assert eq_map.status_code == 200
+    assert all(n["map_size"] == 1.0 for n in eq_map.json()["nodes"])
+

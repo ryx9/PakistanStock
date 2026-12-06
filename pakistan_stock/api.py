@@ -749,11 +749,14 @@ def get_market_map(
     size_column = {
         "Market cap": "market_cap",
         "30-day average volume": "volume_avg_30d",
+        "Volume (30d avg)": "volume_avg_30d",
+        "Volume": "volume_avg_30d",
         "Free float": "free_float",
     }.get(size_by)
 
     color_column = {
         "Period return": "period_return_pct",
+        "Return percentile": "return_percentile",
         "Daily change": "change_pct",
         "Volatility (1Y)": "volatility_1y",
         "RSI (14)": "rsi_14",
@@ -787,14 +790,26 @@ def get_market_map(
             frame = frame.merge(pd.DataFrame(calculated), on="symbol", how="left")
 
     frame["sector_name"] = frame["sector_name"].fillna("Unclassified").astype(str)
+    period_ret = pd.to_numeric(frame.get("period_return_pct"), errors="coerce")
+    if period_ret.notna().any():
+        frame["return_percentile"] = period_ret.rank(pct=True) * 100.0
+    else:
+        frame["return_percentile"] = np.nan
+
     if size_by == "Estimated daily value":
         frame["map_size"] = (
-            pd.to_numeric(frame["price"], errors="coerce")
-            * pd.to_numeric(frame["volume_avg_30d"], errors="coerce")
+            pd.to_numeric(frame.get("price"), errors="coerce")
+            * pd.to_numeric(frame.get("volume_avg_30d"), errors="coerce")
         )
+    elif size_by == "Return percentile":
+        frame["map_size"] = pd.to_numeric(frame["return_percentile"], errors="coerce")
+    elif size_by in {"Return magnitude (%)", "Return magnitude"}:
+        frame["map_size"] = period_ret.abs().where(period_ret.notna()).clip(lower=0.05)
+    elif size_by == "Equal weight":
+        frame["map_size"] = 1.0
     else:
         frame["map_size"] = pd.to_numeric(frame.get(size_column), errors="coerce")
-    frame["map_size"] = frame["map_size"].fillna(0).clip(lower=0)
+    frame["map_size"] = pd.to_numeric(frame["map_size"], errors="coerce").fillna(0).clip(lower=0)
     frame["map_color"] = pd.to_numeric(frame.get(color_column), errors="coerce")
     frame = frame[frame["map_size"] > 0]
 

@@ -1,14 +1,21 @@
 import { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import type * as echarts from 'echarts';
 import { ArrowLeft, Check, ChevronRight, ExternalLink, Layers, Plus, X } from 'lucide-react';
 import { api } from '../api';
 import { DataTable, type TableColumn } from '../components/DataTable';
 import { EChartBox } from '../components/EChartBox';
 import { useAppState } from '../state/AppStateContext';
-import type { MapNode } from '../types';
+import { RANGE_OPTIONS, type MapNode, type RangePreset } from '../types';
 import { fmtCompactPKR, fmtNumber, fmtPercent } from '../utils/format';
+import {
+  MAP_COLOR_OPTIONS,
+  MAP_SIZE_OPTIONS,
+  colorForMapValue,
+  formatMapMetric,
+  isDivergingMapColor,
+} from '../utils/mapOptions';
 
 type MapGrouping = 'Sector drill-down' | 'Expanded (Sector → stock)' | 'All stocks';
 
@@ -38,7 +45,11 @@ const MAP_TABLE_COLUMNS: TableColumn[] = [
   { key: 'dividend_yield', label: 'Div Yield %', format: 'percent', align: 'right' },
 ];
 
-function weightedAverage(items: MapNode[], getValue: (item: MapNode) => number | null | undefined, useCapWeight = false): number | null {
+function weightedAverage(
+  items: MapNode[],
+  getValue: (item: MapNode) => number | null | undefined,
+  useCapWeight = false
+): number | null {
   let num = 0;
   let den = 0;
   for (const item of items) {
@@ -53,16 +64,34 @@ function weightedAverage(items: MapNode[], getValue: (item: MapNode) => number |
 }
 
 export function MarketMapPage() {
-  const { range, customStart, customEnd, compareTray, hasInCompare, toggleCompare } = useAppState();
+  const {
+    range,
+    setRange,
+    customStart,
+    customEnd,
+    setCustomDates,
+    compareTray,
+    hasInCompare,
+    toggleCompare,
+  } = useAppState();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
 
-  const [universe, setUniverse] = useState('All PSX equities');
-  const [sizeBy, setSizeBy] = useState('Market cap');
-  const [colorBy, setColorBy] = useState('Period return');
+  const [universe, setUniverse] = useState(
+    () => searchParams.get('universe') || 'All PSX equities'
+  );
+  const [sizeBy, setSizeBy] = useState(
+    () => searchParams.get('size_by') || 'Market cap'
+  );
+  const [colorBy, setColorBy] = useState(
+    () => searchParams.get('color_by') || 'Period return'
+  );
   const [grouping, setGrouping] = useState<MapGrouping>('Sector drill-down');
   const [highlight, setHighlight] = useState('');
   const [threshold, setThreshold] = useState(10);
-  const [focusedSector, setFocusedSector] = useState<string | null>(null);
+  const [focusedSector, setFocusedSector] = useState<string | null>(
+    () => searchParams.get('sector') || null
+  );
   const [selectedStockSymbol, setSelectedStockSymbol] = useState<string | null>(null);
 
   const deferredHighlight = useDeferredValue(highlight);
@@ -96,8 +125,7 @@ export function MarketMapPage() {
       }),
   });
 
-  const isDiverging =
-    colorBy === 'Period return' || colorBy === 'Daily change' || colorBy === 'Distance from SMA 50';
+  const isDiverging = isDivergingMapColor(colorBy);
 
   const sectorSummaries = useMemo<SectorSummary[]>(() => {
     const nodes = data?.nodes || [];
@@ -194,29 +222,11 @@ export function MarketMapPage() {
     const nodes = data?.nodes || [];
     const q = deferredHighlight.trim().toLowerCase();
 
-    const colorForValue = (val: number | null, isMatched: boolean): string => {
-      if (!isMatched) return '#16252e';
-      if (val === null || val === undefined || !Number.isFinite(val)) return '#223642';
-      if (isDiverging) {
-        const ratio = Math.max(-1, Math.min(1, val / Math.max(1, deferredThreshold)));
-        if (ratio > 0.5) return '#1fa97f';
-        if (ratio > 0.15) return '#247f69';
-        if (ratio > 0) return '#275953';
-        if (ratio < -0.5) return '#d65254';
-        if (ratio < -0.15) return '#a14348';
-        if (ratio < 0) return '#67363d';
-        return '#233b45';
-      }
-      if (val > 70) return '#2a7bb5';
-      if (val > 40) return '#255c87';
-      if (val > 15) return '#1f4463';
-      return '#1a3247';
-    };
+    const colorForValue = (val: number | null, isMatched: boolean): string =>
+      colorForMapValue(val, colorBy, deferredThreshold, isMatched);
 
-    const formatMetric = (val: number | null | undefined) => {
-      if (val === null || val === undefined || !Number.isFinite(val)) return '—';
-      return isDiverging ? fmtPercent(val, 1) : fmtNumber(val, 1);
-    };
+    const formatMetric = (val: number | null | undefined) =>
+      formatMapMetric(val, colorBy, true);
 
     const makeLeaf = (n: MapNode) => {
       const matched =
@@ -405,10 +415,18 @@ export function MarketMapPage() {
     return sectorSummaries.filter((s) => s.sectorMatched && s.sector !== activeSector).slice(0, 6);
   }, [activeSector, deferredHighlight, grouping, sectorSummaries]);
 
-  const formatSummaryColorMetric = (val: number | null | undefined) => {
-    if (val === null || val === undefined || !Number.isFinite(val)) return '—';
-    return isDiverging ? fmtPercent(val, 2) : fmtNumber(val, 2);
-  };
+  const formatSummaryColorMetric = (val: number | null | undefined) =>
+    formatMapMetric(val, colorBy, false);
+
+  const forwardRangeQuery = useMemo(() => {
+    const params = new URLSearchParams();
+    params.set('range', range);
+    if (range === 'Custom') {
+      params.set('from', customStart);
+      params.set('to', customEnd);
+    }
+    return `?${params.toString()}`;
+  }, [customEnd, customStart, range]);
 
   const mapSubHeader = (
     <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -541,7 +559,7 @@ export function MarketMapPage() {
             </button>
             <button
               type="button"
-              onClick={() => navigate(`/sectors/${encodeURIComponent(activeSector)}`)}
+              onClick={() => navigate(`/sectors/${encodeURIComponent(activeSector)}${forwardRangeQuery}`)}
               className="h-7 inline-flex items-center gap-1 rounded-md bg-[#48d5ad] px-2.5 text-[11px] font-semibold text-[#061318] hover:bg-[#5ee2bc] cursor-pointer"
             >
               Sector Page <ExternalLink className="w-3 h-3" />
@@ -575,6 +593,9 @@ export function MarketMapPage() {
           >
             {fmtPercent(selectedStock.period_return_pct)}
           </span>
+          {typeof selectedStock.return_percentile === 'number' && Number.isFinite(selectedStock.return_percentile) && (
+            <span>P{Math.round(selectedStock.return_percentile)} pct</span>
+          )}
           <span>Cap {fmtCompactPKR(selectedStock.market_cap)}</span>
           {selectedStock.pe_ratio !== null && selectedStock.pe_ratio !== undefined && (
             <span>P/E {fmtNumber(selectedStock.pe_ratio, 1)}</span>
@@ -600,7 +621,7 @@ export function MarketMapPage() {
         )}
         <button
           type="button"
-          onClick={() => navigate(`/stocks/${encodeURIComponent(selectedStock.symbol)}`)}
+          onClick={() => navigate(`/stocks/${encodeURIComponent(selectedStock.symbol)}${forwardRangeQuery}`)}
           className="h-7 inline-flex items-center gap-1 px-3 rounded-md bg-[#48d5ad] text-[#061318] font-semibold hover:bg-[#5ee2bc] cursor-pointer"
         >
           Open {selectedStock.symbol} <ExternalLink className="w-3 h-3" />
@@ -645,86 +666,121 @@ export function MarketMapPage() {
             )}
           </div>
           <p className="text-xs text-[#8ca3ae] mt-0.5">
-            Treemap sized by {sizeBy.toLowerCase()} and colored by {colorBy.toLowerCase()} · Click a sector to open it inside the map
+            Treemap sized by {sizeBy.toLowerCase()}, colored by {colorBy.toLowerCase()} ({range}) · Click a sector to open it inside the map
           </p>
         </div>
       </div>
 
       {/* Controls Bar */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 rounded-xl border border-[rgba(165,195,205,0.14)] bg-[#0c1821] p-3.5 text-xs">
-        <label className="space-y-1">
-          <span className="text-[#8ca3ae]">Universe</span>
-          <select
-            value={universe}
-            onChange={(e) => setUniverse(e.target.value)}
-            className="w-full h-8 rounded-lg border border-[rgba(165,195,205,0.18)] bg-[#09141c] px-2.5 text-[#e7f0f3]"
-          >
-            <option value="All PSX equities">All PSX equities</option>
-            <option value="Active today">Active today</option>
-            <option value="Compare tray">Compare tray</option>
-          </select>
-        </label>
+      <div className="space-y-3 rounded-xl border border-[rgba(165,195,205,0.14)] bg-[#0c1821] p-3.5 text-xs">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
+          <label className="space-y-1">
+            <span className="text-[#8ca3ae]">Universe</span>
+            <select
+              value={universe}
+              onChange={(e) => setUniverse(e.target.value)}
+              className="w-full h-8 rounded-lg border border-[rgba(165,195,205,0.18)] bg-[#09141c] px-2.5 text-[#e7f0f3]"
+            >
+              <option value="All PSX equities">All PSX equities</option>
+              <option value="Active today">Active today</option>
+              <option value="Compare tray">Compare tray</option>
+            </select>
+          </label>
 
-        <label className="space-y-1">
-          <span className="text-[#8ca3ae]">Size blocks by</span>
-          <select
-            value={sizeBy}
-            onChange={(e) => setSizeBy(e.target.value)}
-            className="w-full h-8 rounded-lg border border-[rgba(165,195,205,0.18)] bg-[#09141c] px-2.5 text-[#e7f0f3]"
-          >
-            <option value="Market cap">Market cap</option>
-            <option value="Estimated daily value">Estimated daily value</option>
-            <option value="30-day average volume">30-day average volume</option>
-            <option value="Free float">Free float</option>
-          </select>
-        </label>
+          <label className="space-y-1">
+            <span className="text-[#8ca3ae]">Size blocks by</span>
+            <select
+              value={sizeBy}
+              onChange={(e) => setSizeBy(e.target.value)}
+              className="w-full h-8 rounded-lg border border-[rgba(165,195,205,0.18)] bg-[#09141c] px-2.5 text-[#e7f0f3]"
+            >
+              {MAP_SIZE_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </label>
 
-        <label className="space-y-1">
-          <span className="text-[#8ca3ae]">Color blocks by</span>
-          <select
-            value={colorBy}
-            onChange={(e) => setColorBy(e.target.value)}
-            className="w-full h-8 rounded-lg border border-[rgba(165,195,205,0.18)] bg-[#09141c] px-2.5 text-[#e7f0f3]"
-          >
-            <option value="Period return">Period return</option>
-            <option value="Daily change">Daily change</option>
-            <option value="Volatility (1Y)">Volatility (1Y)</option>
-            <option value="RSI (14)">RSI (14)</option>
-            <option value="Distance from SMA 50">Distance from SMA 50</option>
-            <option value="P/E">P/E</option>
-            <option value="Dividend yield">Dividend yield</option>
-          </select>
-        </label>
+          <label className="space-y-1">
+            <span className="text-[#8ca3ae]">Color blocks by</span>
+            <select
+              value={colorBy}
+              onChange={(e) => setColorBy(e.target.value)}
+              className="w-full h-8 rounded-lg border border-[rgba(165,195,205,0.18)] bg-[#09141c] px-2.5 text-[#e7f0f3]"
+            >
+              {MAP_COLOR_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </label>
 
-        <label className="space-y-1">
-          <span className="text-[#8ca3ae]">Map mode</span>
-          <select
-            value={grouping}
-            onChange={(e) => {
-              const next = e.target.value as MapGrouping;
-              setGrouping(next);
-              if (next !== 'Sector drill-down') {
-                setFocusedSector(null);
-              }
-            }}
-            className="w-full h-8 rounded-lg border border-[rgba(165,195,205,0.18)] bg-[#09141c] px-2.5 text-[#e7f0f3]"
-          >
-            <option value="Sector drill-down">Sector drill-down (clickable)</option>
-            <option value="Expanded (Sector → stock)">Expanded (Sector → stock)</option>
-            <option value="All stocks">All stocks (flat)</option>
-          </select>
-        </label>
+          <label className="space-y-1">
+            <span className="text-[#8ca3ae]">Time range</span>
+            <select
+              value={range}
+              onChange={(e) => setRange(e.target.value as RangePreset)}
+              className="w-full h-8 rounded-lg border border-[rgba(165,195,205,0.18)] bg-[#09141c] px-2.5 text-[#e7f0f3]"
+            >
+              {RANGE_OPTIONS.map((opt) => (
+                <option key={opt} value={opt}>
+                  {opt}
+                </option>
+              ))}
+            </select>
+          </label>
 
-        <label className="space-y-1">
-          <span className="text-[#8ca3ae]">Highlight ticker / sector</span>
-          <input
-            type="text"
-            value={highlight}
-            onChange={(e) => setHighlight(e.target.value)}
-            placeholder="e.g. OGDC or Cement"
-            className="w-full h-8 rounded-lg border border-[rgba(165,195,205,0.18)] bg-[#09141c] px-2.5 text-[#e7f0f3]"
-          />
-        </label>
+          <label className="space-y-1">
+            <span className="text-[#8ca3ae]">Map mode</span>
+            <select
+              value={grouping}
+              onChange={(e) => {
+                const next = e.target.value as MapGrouping;
+                setGrouping(next);
+                if (next !== 'Sector drill-down') {
+                  setFocusedSector(null);
+                }
+              }}
+              className="w-full h-8 rounded-lg border border-[rgba(165,195,205,0.18)] bg-[#09141c] px-2.5 text-[#e7f0f3]"
+            >
+              <option value="Sector drill-down">Sector drill-down (clickable)</option>
+              <option value="Expanded (Sector → stock)">Expanded (Sector → stock)</option>
+              <option value="All stocks">All stocks (flat)</option>
+            </select>
+          </label>
+
+          <label className="space-y-1">
+            <span className="text-[#8ca3ae]">Highlight ticker / sector</span>
+            <input
+              type="text"
+              value={highlight}
+              onChange={(e) => setHighlight(e.target.value)}
+              placeholder="e.g. OGDC or Cement"
+              className="w-full h-8 rounded-lg border border-[rgba(165,195,205,0.18)] bg-[#09141c] px-2.5 text-[#e7f0f3]"
+            />
+          </label>
+        </div>
+
+        {range === 'Custom' && (
+          <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-[rgba(165,195,205,0.1)]">
+            <span className="text-[#8ca3ae]">Custom dates:</span>
+            <input
+              type="date"
+              value={customStart}
+              onChange={(e) => setCustomDates(e.target.value, customEnd)}
+              className="h-7 rounded border border-[rgba(165,195,205,0.2)] bg-[#09141c] px-2 text-[#e7f0f3]"
+            />
+            <span className="text-[#78909c]">→</span>
+            <input
+              type="date"
+              value={customEnd}
+              onChange={(e) => setCustomDates(customStart, e.target.value)}
+              className="h-7 rounded border border-[rgba(165,195,205,0.2)] bg-[#09141c] px-2 text-[#e7f0f3]"
+            />
+          </div>
+        )}
       </div>
 
       {isDiverging && (
@@ -786,7 +842,7 @@ export function MarketMapPage() {
               const kind = params?.data?.entityKind;
               const name = params?.data?.name;
               if (kind === 'stock' && name) {
-                navigate(`/stocks/${encodeURIComponent(name)}`);
+                navigate(`/stocks/${encodeURIComponent(name)}${forwardRangeQuery}`);
               }
             }}
           />

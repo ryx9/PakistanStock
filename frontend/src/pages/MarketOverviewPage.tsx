@@ -8,7 +8,15 @@ import { DataTable, type TableColumn } from '../components/DataTable';
 import { EChartBox } from '../components/EChartBox';
 import { KpiCard } from '../components/KpiCard';
 import { useAppState } from '../state/AppStateContext';
+import { RANGE_OPTIONS, type RangePreset } from '../types';
 import { fmtCompactPKR, fmtNumber, fmtPercent } from '../utils/format';
+import {
+  MAP_COLOR_OPTIONS,
+  MAP_SIZE_OPTIONS,
+  colorForMapValue,
+  formatMapMetric,
+  isDivergingMapColor,
+} from '../utils/mapOptions';
 import { useCompactLayout } from '../utils/useCompactLayout';
 
 const MOVER_COLUMNS: TableColumn[] = [
@@ -22,7 +30,16 @@ const MOVER_COLUMNS: TableColumn[] = [
 ];
 
 export function MarketOverviewPage() {
-  const { range, customStart, customEnd, compareTray, hasInCompare, toggleCompare } = useAppState();
+  const {
+    range,
+    setRange,
+    customStart,
+    customEnd,
+    setCustomDates,
+    compareTray,
+    hasInCompare,
+    toggleCompare,
+  } = useAppState();
   const navigate = useNavigate();
   const isCompact = useCompactLayout();
 
@@ -37,6 +54,8 @@ export function MarketOverviewPage() {
   const [minVol, setMinVol] = useState<string>('');
   const [includeAdvanced, setIncludeAdvanced] = useState(false);
   const [include52w, setInclude52w] = useState(false);
+  const [previewSizeBy, setPreviewSizeBy] = useState('Market cap');
+  const [previewColorBy, setPreviewColorBy] = useState('Period return');
   const [previewSector, setPreviewSector] = useState<string | null>(null);
   const [selectedPreviewSymbol, setSelectedPreviewSymbol] = useState<string | null>(null);
 
@@ -251,10 +270,64 @@ export function MarketOverviewPage() {
     };
   }, [data?.sector_performance, isCompact, sectorMetric]);
 
+  const usesCustomPreviewMap =
+    previewSizeBy !== 'Market cap' || previewColorBy !== 'Period return';
+
+  const { data: customPreviewMapData, isFetching: isPreviewMapFetching } = useQuery({
+    queryKey: [
+      'overview-map-preview',
+      universe,
+      compareSymbols.join(','),
+      range,
+      range === 'Custom' ? customStart : '',
+      range === 'Custom' ? customEnd : '',
+      previewSizeBy,
+      previewColorBy,
+    ],
+    enabled: usesCustomPreviewMap,
+    queryFn: () =>
+      api.marketMap({
+        universe,
+        compareSymbols,
+        range,
+        start: range === 'Custom' ? customStart : undefined,
+        end: range === 'Custom' ? customEnd : undefined,
+        sizeBy: previewSizeBy,
+        colorBy: previewColorBy,
+      }),
+  });
+
+  const previewNodes = useMemo(() => {
+    if (usesCustomPreviewMap && customPreviewMapData?.nodes) {
+      return customPreviewMapData.nodes.map((n) => ({
+        symbol: n.symbol,
+        name: n.name,
+        sector_name: n.sector_name || 'Unclassified',
+        price: n.price ?? null,
+        period_return_pct: n.period_return_pct ?? null,
+        market_cap: n.market_cap ?? 0,
+        map_size: n.map_size,
+        map_color: n.map_color,
+        return_percentile:
+          typeof n.return_percentile === 'number' ? n.return_percentile : null,
+      }));
+    }
+    return (data?.treemap_preview || []).map((n) => ({
+      symbol: n.symbol,
+      name: n.name,
+      sector_name: n.sector_name || 'Unclassified',
+      price: n.price ?? null,
+      period_return_pct: n.period_return_pct ?? null,
+      market_cap: n.market_cap ?? 0,
+      map_size: n.market_cap ?? 0,
+      map_color: n.period_return_pct ?? null,
+      return_percentile: null as number | null,
+    }));
+  }, [customPreviewMapData?.nodes, data?.treemap_preview, usesCustomPreviewMap]);
+
   const previewSectorSummaries = useMemo(() => {
-    const nodes = data?.treemap_preview || [];
-    const bySector = new Map<string, typeof nodes>();
-    for (const n of nodes) {
+    const bySector = new Map<string, typeof previewNodes>();
+    for (const n of previewNodes) {
       const sec = n.sector_name || 'Unclassified';
       const list = bySector.get(sec) || [];
       list.push(n);
@@ -262,14 +335,31 @@ export function MarketOverviewPage() {
     }
     return Array.from(bySector.entries())
       .map(([sector, items]) => {
+        let totalSize = 0;
         let totalCap = 0;
+        let colorNum = 0;
+        let colorDen = 0;
         let retNum = 0;
         let retDen = 0;
         let upCount = 0;
         let downCount = 0;
         for (const item of items) {
-          const cap = typeof item.market_cap === 'number' && Number.isFinite(item.market_cap) && item.market_cap > 0 ? item.market_cap : 0;
+          const sz =
+            typeof item.map_size === 'number' && Number.isFinite(item.map_size) && item.map_size > 0
+              ? item.map_size
+              : 0;
+          totalSize += sz;
+          const cap =
+            typeof item.market_cap === 'number' && Number.isFinite(item.market_cap) && item.market_cap > 0
+              ? item.market_cap
+              : 0;
           totalCap += cap;
+          const col = item.map_color;
+          if (typeof col === 'number' && Number.isFinite(col)) {
+            const w = sz > 0 ? sz : 1;
+            colorNum += col * w;
+            colorDen += w;
+          }
           const ret = item.period_return_pct;
           if (typeof ret === 'number' && Number.isFinite(ret)) {
             const w = cap > 0 ? cap : 1;
@@ -280,21 +370,23 @@ export function MarketOverviewPage() {
           }
         }
         const topSymbols = [...items]
-          .sort((a, b) => (b.market_cap || 0) - (a.market_cap || 0))
+          .sort((a, b) => (b.map_size || 0) - (a.map_size || 0))
           .slice(0, 3)
           .map((i) => i.symbol);
         return {
           sector,
           items,
+          totalSize,
           totalCap,
+          weightedColor: colorDen > 0 ? colorNum / colorDen : null,
           weightedReturn: retDen > 0 ? retNum / retDen : null,
           upCount,
           downCount,
           topSymbols,
         };
       })
-      .sort((a, b) => b.totalCap - a.totalCap);
-  }, [data?.treemap_preview]);
+      .sort((a, b) => b.totalSize - a.totalSize);
+  }, [previewNodes]);
 
   const activePreviewSector = useMemo(() => {
     if (!previewSector) return null;
@@ -308,11 +400,35 @@ export function MarketOverviewPage() {
 
   const selectedPreviewStock = useMemo(() => {
     if (!selectedPreviewSymbol) return null;
-    const found = (data?.treemap_preview || []).find((n) => n.symbol === selectedPreviewSymbol) || null;
+    const found = previewNodes.find((n) => n.symbol === selectedPreviewSymbol) || null;
     if (!found) return null;
     if (activePreviewSector && found.sector_name !== activePreviewSector) return null;
     return found;
-  }, [activePreviewSector, data?.treemap_preview, selectedPreviewSymbol]);
+  }, [activePreviewSector, previewNodes, selectedPreviewSymbol]);
+
+  const forwardRangeQuery = useMemo(() => {
+    const params = new URLSearchParams();
+    params.set('range', range);
+    if (range === 'Custom') {
+      params.set('from', customStart);
+      params.set('to', customEnd);
+    }
+    return `?${params.toString()}`;
+  }, [customEnd, customStart, range]);
+
+  const fullMapLink = useMemo(() => {
+    const params = new URLSearchParams();
+    params.set('range', range);
+    if (range === 'Custom') {
+      params.set('from', customStart);
+      params.set('to', customEnd);
+    }
+    if (universe !== 'All PSX equities') params.set('universe', universe);
+    if (previewSizeBy !== 'Market cap') params.set('size_by', previewSizeBy);
+    if (previewColorBy !== 'Period return') params.set('color_by', previewColorBy);
+    if (activePreviewSector) params.set('sector', activePreviewSector);
+    return `/map?${params.toString()}`;
+  }, [activePreviewSector, customEnd, customStart, previewColorBy, previewSizeBy, range, universe]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -332,28 +448,22 @@ export function MarketOverviewPage() {
   }, [activePreviewSector, selectedPreviewSymbol]);
 
   const treemapOption = useMemo<echarts.EChartsCoreOption>(() => {
-    const colorForReturn = (ret: number | null | undefined) => {
-      if (ret === null || ret === undefined || !Number.isFinite(ret)) return '#263a45';
-      if (ret > 3) return '#1e9e77';
-      if (ret > 0) return '#2e6f63';
-      if (ret < -3) return '#c84b4e';
-      if (ret < 0) return '#7d3a3f';
-      return '#263a45';
-    };
-
     const isSectorRoot = !activePreviewSector;
+    const threshold = isDivergingMapColor(previewColorBy) ? 10 : 10;
     const treeData = isSectorRoot
       ? previewSectorSummaries.map((s) => ({
           name: s.sector,
-          value: [s.totalCap, s.weightedReturn],
+          value: [s.totalSize, s.weightedColor],
           entityKind: 'sector' as const,
           stockCount: s.items.length,
+          totalCap: s.totalCap,
+          weightedReturn: s.weightedReturn,
           upCount: s.upCount,
           downCount: s.downCount,
           topSymbols: s.topSymbols,
           cursor: 'pointer',
           itemStyle: {
-            color: colorForReturn(s.weightedReturn),
+            color: colorForMapValue(s.weightedColor, previewColorBy, threshold, true),
             borderColor: '#071017',
             borderWidth: 1.5,
           },
@@ -363,13 +473,15 @@ export function MarketOverviewPage() {
           return {
             name: c.symbol,
             companyName: c.name || '',
-            value: [c.market_cap, c.period_return_pct],
+            value: [c.map_size, c.map_color],
             price: c.price,
+            period_return_pct: c.period_return_pct,
+            market_cap: c.market_cap,
             sector: c.sector_name,
             entityKind: 'stock' as const,
             cursor: 'pointer',
             itemStyle: {
-              color: colorForReturn(c.period_return_pct),
+              color: colorForMapValue(c.map_color, previewColorBy, threshold, true),
               borderColor: isSelected ? '#48d5ad' : '#071017',
               borderWidth: isSelected ? 2.5 : 1,
             },
@@ -387,8 +499,9 @@ export function MarketOverviewPage() {
           if (d.entityKind === 'sector') {
             return [
               `<b>${d.name}</b> · ${d.stockCount} stocks`,
-              `Weighted return: ${fmtPercent(d.value?.[1])}`,
-              `Market cap: ${fmtCompactPKR(d.value?.[0])}`,
+              `${previewColorBy}: ${formatMapMetric(d.value?.[1], previewColorBy, false)}`,
+              `Weighted return: ${fmtPercent(d.weightedReturn)}`,
+              `Market cap: ${fmtCompactPKR(d.totalCap)}`,
               `Breadth: ${d.upCount}↑ / ${d.downCount}↓`,
               d.topSymbols?.length ? `Top: ${d.topSymbols.join(', ')}` : '',
               `<span style="color:#66e5c0">Click to open sector inside map</span>`,
@@ -400,8 +513,9 @@ export function MarketOverviewPage() {
             `<b>${d.name}</b>${d.companyName ? ` · ${d.companyName}` : ''}`,
             `Sector: ${d.sector}`,
             `Price: PKR ${fmtNumber(d.price)}`,
-            `Return: ${fmtPercent(d.value?.[1])}`,
-            `Market cap: ${fmtCompactPKR(d.value?.[0])}`,
+            `Period return: ${fmtPercent(d.period_return_pct)}`,
+            `${previewColorBy}: ${formatMapMetric(d.value?.[1], previewColorBy, false)}`,
+            `Market cap: ${fmtCompactPKR(d.market_cap)}`,
             `<span style="color:#66e5c0">Click to inspect · Double-click to open page</span>`,
           ].join('<br/>');
         },
@@ -423,12 +537,11 @@ export function MarketOverviewPage() {
             formatter: (p: any) => {
               const d = p?.data;
               if (!d) return p.name;
-              const ret = d?.value?.[1];
-              const retStr = ret !== null && ret !== undefined ? fmtPercent(ret, 1) : '—';
+              const metricStr = formatMapMetric(d?.value?.[1], previewColorBy, true);
               if (d.entityKind === 'sector') {
-                return `${d.name}\n${retStr} · ${d.stockCount} stocks`;
+                return `${d.name}\n${metricStr} · ${d.stockCount} stocks`;
               }
-              return `${d.name}\n${retStr}`;
+              return `${d.name}\n${metricStr}`;
             },
             fontSize: isSectorRoot ? 11 : 10,
             fontWeight: isSectorRoot ? 600 : 500,
@@ -450,7 +563,7 @@ export function MarketOverviewPage() {
         },
       ],
     };
-  }, [activePreviewSector, activePreviewSummary, previewSectorSummaries, selectedPreviewSymbol]);
+  }, [activePreviewSector, activePreviewSummary, previewColorBy, previewSectorSummaries, selectedPreviewSymbol]);
 
   const internalsOption = useMemo<echarts.EChartsCoreOption>(() => {
     if (data?.internals?.mode !== 'series') return {};
@@ -715,8 +828,8 @@ export function MarketOverviewPage() {
         title={activePreviewSector ? `Market Map · ${activePreviewSector}` : 'Market Map Preview'}
         subtitle={
           activePreviewSector
-            ? `Constituents inside ${activePreviewSector} · Click a stock to inspect, double-click to open`
-            : 'Sized by market cap, colored by period return · Click any sector tile to open it inside the map'
+            ? `Constituents inside ${activePreviewSector} · Sized by ${previewSizeBy.toLowerCase()}, colored by ${previewColorBy.toLowerCase()} (${range})`
+            : `Sized by ${previewSizeBy.toLowerCase()}, colored by ${previewColorBy.toLowerCase()} (${range}) · Click any sector tile to open it inside the map`
         }
         height="clamp(340px, 48vh, 480px)"
         filename={
@@ -740,127 +853,204 @@ export function MarketOverviewPage() {
           const kind = params?.data?.entityKind;
           const name = params?.data?.name;
           if (kind === 'stock' && name) {
-            navigate(`/stocks/${encodeURIComponent(name)}`);
+            navigate(`/stocks/${encodeURIComponent(name)}${forwardRangeQuery}`);
           }
         }}
         headerRight={
-          <Link
-            to="/map"
-            className="inline-flex items-center gap-1 rounded-md border border-[rgba(165,195,205,0.18)] bg-[#11222d] px-2.5 py-1 text-[11px] font-medium text-[#66e5c0] hover:border-[#48d5ad]/50"
-          >
-            Full Map <ExternalLink className="w-3 h-3" />
-          </Link>
+          <div className="flex items-center gap-2">
+            {isPreviewMapFetching && (
+              <span className="rounded-full border border-[#48d5ad]/30 bg-[#48d5ad]/10 px-2 py-0.5 text-[10px] font-medium text-[#66e5c0]">
+                Updating…
+              </span>
+            )}
+            <Link
+              to={fullMapLink}
+              className="inline-flex items-center gap-1 rounded-md border border-[rgba(165,195,205,0.18)] bg-[#11222d] px-2.5 py-1 text-[11px] font-medium text-[#66e5c0] hover:border-[#48d5ad]/50"
+            >
+              Full Map <ExternalLink className="w-3 h-3" />
+            </Link>
+          </div>
         }
         subHeader={
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-            <div className="flex flex-wrap items-center gap-2">
-              {activePreviewSector ? (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPreviewSector(null);
-                      setSelectedPreviewSymbol(null);
-                    }}
-                    className="inline-flex items-center gap-1 rounded-md border border-[rgba(165,195,205,0.22)] bg-[#10222d] px-2.5 py-1 font-medium text-[#e7f0f3] hover:border-[#48d5ad]/50 hover:text-white transition cursor-pointer"
-                  >
-                    <ArrowLeft className="w-3.5 h-3.5 text-[#48d5ad]" />
-                    All Sectors
-                  </button>
-                  <ChevronRight className="w-3.5 h-3.5 text-[#647e8a]" />
+          <div className="space-y-2 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                {activePreviewSector ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPreviewSector(null);
+                        setSelectedPreviewSymbol(null);
+                      }}
+                      className="inline-flex items-center gap-1 rounded-md border border-[rgba(165,195,205,0.22)] bg-[#10222d] px-2.5 py-1 font-medium text-[#e7f0f3] hover:border-[#48d5ad]/50 hover:text-white transition cursor-pointer"
+                    >
+                      <ArrowLeft className="w-3.5 h-3.5 text-[#48d5ad]" />
+                      All Sectors
+                    </button>
+                    <ChevronRight className="w-3.5 h-3.5 text-[#647e8a]" />
+                    <select
+                      aria-label="Switch preview sector"
+                      value={activePreviewSector}
+                      onChange={(e) => {
+                        setPreviewSector(e.target.value);
+                        setSelectedPreviewSymbol(null);
+                      }}
+                      className="h-7 max-w-[230px] rounded-md border border-[#48d5ad]/40 bg-[#10242e] px-2 font-semibold text-[#eef5f7] cursor-pointer"
+                    >
+                      {previewSectorSummaries.map((s) => (
+                        <option key={s.sector} value={s.sector}>
+                          {s.sector} ({s.items.length})
+                        </option>
+                      ))}
+                    </select>
+                    {activePreviewSummary && (
+                      <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[#9eb4be]">
+                        <span className="rounded-md bg-[#0f202a] px-2 py-0.5 border border-[rgba(165,195,205,0.12)]">
+                          {activePreviewSummary.items.length} stocks
+                        </span>
+                        <span className="rounded-md bg-[#0f202a] px-2 py-0.5 border border-[rgba(165,195,205,0.12)] font-mono-num">
+                          Cap {fmtCompactPKR(activePreviewSummary.totalCap)}
+                        </span>
+                        <span className="rounded-md bg-[#0f202a] px-2 py-0.5 border border-[rgba(165,195,205,0.12)] font-mono-num">
+                          {previewColorBy}: {formatMapMetric(activePreviewSummary.weightedColor, previewColorBy, false)}
+                        </span>
+                        <span className="rounded-md bg-[#0f202a] px-2 py-0.5 border border-[rgba(165,195,205,0.12)] font-mono-num">
+                          <span className="text-[#48d5ad]">{activePreviewSummary.upCount}↑</span> /{' '}
+                          <span className="text-rose-400">{activePreviewSummary.downCount}↓</span>
+                        </span>
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    <span className="inline-flex items-center gap-1.5 rounded-md bg-[#10242e] border border-[#48d5ad]/30 px-2.5 py-1 font-semibold text-[#eef5f7]">
+                      <Layers className="w-3.5 h-3.5 text-[#48d5ad]" />
+                      All Sectors
+                    </span>
+                    <span className="text-[11px] text-[#8ca3ae]">
+                      {previewSectorSummaries.length} sectors · {previewNodes.length} equities
+                    </span>
+                  </>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {!activePreviewSector && previewSectorSummaries.length > 0 && (
                   <select
-                    aria-label="Switch preview sector"
-                    value={activePreviewSector}
+                    aria-label="Open a sector inside preview map"
+                    value=""
                     onChange={(e) => {
-                      setPreviewSector(e.target.value);
-                      setSelectedPreviewSymbol(null);
+                      if (e.target.value) {
+                        setPreviewSector(e.target.value);
+                        setSelectedPreviewSymbol(null);
+                      }
                     }}
-                    className="h-7 max-w-[230px] rounded-md border border-[#48d5ad]/40 bg-[#10242e] px-2 font-semibold text-[#eef5f7] cursor-pointer"
+                    className="h-7 rounded-md border border-[rgba(165,195,205,0.2)] bg-[#0c1821] px-2 text-[11px] text-[#c7d7de] cursor-pointer"
                   >
+                    <option value="">Open sector in map…</option>
                     {previewSectorSummaries.map((s) => (
                       <option key={s.sector} value={s.sector}>
                         {s.sector} ({s.items.length})
                       </option>
                     ))}
                   </select>
-                  {activePreviewSummary && (
-                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[#9eb4be]">
-                      <span className="rounded-md bg-[#0f202a] px-2 py-0.5 border border-[rgba(165,195,205,0.12)]">
-                        {activePreviewSummary.items.length} stocks
-                      </span>
-                      <span className="rounded-md bg-[#0f202a] px-2 py-0.5 border border-[rgba(165,195,205,0.12)] font-mono-num">
-                        Cap {fmtCompactPKR(activePreviewSummary.totalCap)}
-                      </span>
-                      <span className="rounded-md bg-[#0f202a] px-2 py-0.5 border border-[rgba(165,195,205,0.12)] font-mono-num">
-                        {fmtPercent(activePreviewSummary.weightedReturn)}
-                      </span>
-                      <span className="rounded-md bg-[#0f202a] px-2 py-0.5 border border-[rgba(165,195,205,0.12)] font-mono-num">
-                        <span className="text-[#48d5ad]">{activePreviewSummary.upCount}↑</span> /{' '}
-                        <span className="text-rose-400">{activePreviewSummary.downCount}↓</span>
-                      </span>
-                    </div>
-                  )}
-                </>
-              ) : (
-                <>
-                  <span className="inline-flex items-center gap-1.5 rounded-md bg-[#10242e] border border-[#48d5ad]/30 px-2.5 py-1 font-semibold text-[#eef5f7]">
-                    <Layers className="w-3.5 h-3.5 text-[#48d5ad]" />
-                    All Sectors
-                  </span>
-                  <span className="text-[11px] text-[#8ca3ae]">
-                    {previewSectorSummaries.length} sectors · {(data?.treemap_preview || []).length} equities
-                  </span>
-                </>
-              )}
+                )}
+
+                {activePreviewSector && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => toggleCompare('sector', activePreviewSector)}
+                      className="h-7 inline-flex items-center gap-1 rounded-md border border-[rgba(165,195,205,0.22)] bg-[#0b1720] px-2.5 text-[11px] text-[#e7f0f3] hover:border-[#48d5ad]/45 cursor-pointer"
+                    >
+                      {hasInCompare('sector', activePreviewSector) ? (
+                        <>
+                          <Check className="w-3.5 h-3.5 text-[#48d5ad]" /> In Compare
+                        </>
+                      ) : (
+                        <>
+                          <Plus className="w-3.5 h-3.5" /> Compare Sector
+                        </>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => navigate(`/sectors/${encodeURIComponent(activePreviewSector)}${forwardRangeQuery}`)}
+                      className="h-7 inline-flex items-center gap-1 rounded-md bg-[#48d5ad] px-2.5 text-[11px] font-semibold text-[#061318] hover:bg-[#5ee2bc] cursor-pointer"
+                    >
+                      Sector Page <ExternalLink className="w-3 h-3" />
+                    </button>
+                  </>
+                )}
+              </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              {!activePreviewSector && previewSectorSummaries.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2.5 pt-1.5 border-t border-[rgba(165,195,205,0.08)] text-[11px]">
+              <label className="inline-flex items-center gap-1.5 text-[#8ca3ae]">
+                <span>Size</span>
                 <select
-                  aria-label="Open a sector inside preview map"
-                  value=""
-                  onChange={(e) => {
-                    if (e.target.value) {
-                      setPreviewSector(e.target.value);
-                      setSelectedPreviewSymbol(null);
-                    }
-                  }}
-                  className="h-7 rounded-md border border-[rgba(165,195,205,0.2)] bg-[#0c1821] px-2 text-[11px] text-[#c7d7de] cursor-pointer"
+                  aria-label="Preview map block size"
+                  value={previewSizeBy}
+                  onChange={(e) => setPreviewSizeBy(e.target.value)}
+                  className="h-7 rounded-md border border-[rgba(165,195,205,0.2)] bg-[#0c1821] px-2 text-[#e7f0f3] cursor-pointer"
                 >
-                  <option value="">Open sector in map…</option>
-                  {previewSectorSummaries.map((s) => (
-                    <option key={s.sector} value={s.sector}>
-                      {s.sector} ({s.items.length})
+                  {MAP_SIZE_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
                     </option>
                   ))}
                 </select>
-              )}
+              </label>
 
-              {activePreviewSector && (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => toggleCompare('sector', activePreviewSector)}
-                    className="h-7 inline-flex items-center gap-1 rounded-md border border-[rgba(165,195,205,0.22)] bg-[#0b1720] px-2.5 text-[11px] text-[#e7f0f3] hover:border-[#48d5ad]/45 cursor-pointer"
-                  >
-                    {hasInCompare('sector', activePreviewSector) ? (
-                      <>
-                        <Check className="w-3.5 h-3.5 text-[#48d5ad]" /> In Compare
-                      </>
-                    ) : (
-                      <>
-                        <Plus className="w-3.5 h-3.5" /> Compare Sector
-                      </>
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => navigate(`/sectors/${encodeURIComponent(activePreviewSector)}`)}
-                    className="h-7 inline-flex items-center gap-1 rounded-md bg-[#48d5ad] px-2.5 text-[11px] font-semibold text-[#061318] hover:bg-[#5ee2bc] cursor-pointer"
-                  >
-                    Sector Page <ExternalLink className="w-3 h-3" />
-                  </button>
-                </>
+              <label className="inline-flex items-center gap-1.5 text-[#8ca3ae]">
+                <span>Color</span>
+                <select
+                  aria-label="Preview map block color"
+                  value={previewColorBy}
+                  onChange={(e) => setPreviewColorBy(e.target.value)}
+                  className="h-7 rounded-md border border-[rgba(165,195,205,0.2)] bg-[#0c1821] px-2 text-[#e7f0f3] cursor-pointer"
+                >
+                  {MAP_COLOR_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="inline-flex items-center gap-1.5 text-[#8ca3ae]">
+                <span>Range</span>
+                <select
+                  aria-label="Preview map time range"
+                  value={range}
+                  onChange={(e) => setRange(e.target.value as RangePreset)}
+                  className="h-7 rounded-md border border-[rgba(165,195,205,0.2)] bg-[#0c1821] px-2 text-[#e7f0f3] cursor-pointer"
+                >
+                  {RANGE_OPTIONS.map((opt) => (
+                    <option key={opt} value={opt}>
+                      {opt}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              {range === 'Custom' && (
+                <div className="inline-flex items-center gap-1.5">
+                  <input
+                    type="date"
+                    value={customStart}
+                    onChange={(e) => setCustomDates(e.target.value, customEnd)}
+                    className="h-7 rounded border border-[rgba(165,195,205,0.2)] bg-[#0c1821] px-1.5 text-[11px] text-[#e7f0f3]"
+                  />
+                  <span className="text-[#78909c]">→</span>
+                  <input
+                    type="date"
+                    value={customEnd}
+                    onChange={(e) => setCustomDates(customStart, e.target.value)}
+                    className="h-7 rounded border border-[rgba(165,195,205,0.2)] bg-[#0c1821] px-1.5 text-[11px] text-[#e7f0f3]"
+                  />
+                </div>
               )}
             </div>
           </div>
@@ -888,13 +1078,17 @@ export function MarketOverviewPage() {
                   >
                     {fmtPercent(selectedPreviewStock.period_return_pct)}
                   </span>
+                  {typeof selectedPreviewStock.return_percentile === 'number' &&
+                    Number.isFinite(selectedPreviewStock.return_percentile) && (
+                      <span>P{Math.round(selectedPreviewStock.return_percentile)} pct</span>
+                    )}
                   <span>Cap {fmtCompactPKR(selectedPreviewStock.market_cap)}</span>
                 </div>
               </div>
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => navigate(`/stocks/${encodeURIComponent(selectedPreviewStock.symbol)}`)}
+                  onClick={() => navigate(`/stocks/${encodeURIComponent(selectedPreviewStock.symbol)}${forwardRangeQuery}`)}
                   className="h-7 inline-flex items-center gap-1 px-3 rounded-md bg-[#48d5ad] text-[#061318] font-semibold hover:bg-[#5ee2bc] cursor-pointer"
                 >
                   Open {selectedPreviewStock.symbol} <ExternalLink className="w-3 h-3" />

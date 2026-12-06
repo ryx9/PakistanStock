@@ -159,6 +159,7 @@ export interface MapNode extends BoardRow {
   sector_name: string;
   map_size: number;
   map_color: number | null;
+  return_percentile?: number | null;
 }
 
 export interface MapResponse {
