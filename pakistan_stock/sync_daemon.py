@@ -18,6 +18,7 @@ from pakistan_stock.database import (
     interrupt_running_syncs,
     record_sync_progress,
     save_debt_market_snapshot,
+    save_index_prices,
     save_market_snapshot,
     save_prices,
     save_universe,
@@ -174,6 +175,8 @@ class SyncWorker:
                 record_sync_progress(
                     run_id, completed, len(failures), snapshot_rows, failure, self.db_path
                 )
+        if not cooldown_requested:
+            self.refresh_indices()
         self._next_snapshot = time.monotonic() + self.snapshot_interval
 
         for index, row in enumerate(history_universe.to_dict("records"), start=1):
@@ -275,6 +278,23 @@ class SyncWorker:
         count = save_debt_market_snapshot(tables, db_path=self.db_path)
         logger.info("Saved PSX debt-market tables with %d rows", count)
         return count
+
+    def refresh_indices(self) -> int:
+        if not hasattr(self.provider, "index_history"):
+            return 0
+        total = 0
+        indices = getattr(self.provider, "BENCHMARK_INDICES", ("KSE100", "ALLSHR", "KSE30", "KMI30"))
+        for index_symbol in indices:
+            if self.stop_event.is_set() or not self._wait_for_request_slot():
+                break
+            try:
+                frame = self.provider.index_history(index_symbol)
+                total += save_index_prices(index_symbol, frame, db_path=self.db_path)
+            except Exception as error:
+                logger.warning("Index history sync failed for %s: %s", index_symbol, error)
+        if total:
+            logger.info("Saved PSX benchmark index history (%d rows)", total)
+        return total
 
     def _service_snapshot_refresh_request(self) -> bool:
         request_path = snapshot_refresh_request_path(self.db_path)

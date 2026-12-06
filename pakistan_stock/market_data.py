@@ -12,6 +12,8 @@ from pakistan_stock.database import DEFAULT_DB_PATH
 class PSXDataProvider:
     """PSX site-backed catalog, full EOD history, and live screener snapshots."""
 
+    BENCHMARK_INDICES: tuple[str, ...] = ("KSE100", "ALLSHR", "KSE30", "KMI30")
+
     def __init__(self, client: PSXClient | None = None) -> None:
         cache_dir = Path(DEFAULT_DB_PATH).parent / "psxdata-cache"
         self.client = client or PSXClient(cache_dir=str(cache_dir))
@@ -45,6 +47,11 @@ class PSXDataProvider:
         if "is_anomaly" in frame.columns:
             columns.append("is_anomaly")
         return frame[columns].copy()
+
+    def index_history(
+        self, index_symbol: str, start: str | None = None, end: str | None = None
+    ) -> pd.DataFrame:
+        return self.history(index_symbol, start=start, end=end)
 
     def quote(self, symbol: str) -> dict[str, object] | None:
         frame = self.client.quote(symbol.strip().upper())

@@ -88,6 +88,18 @@ def initialize(db_path: str | Path = DEFAULT_DB_PATH) -> None:
                 PRIMARY KEY (run_id, symbol),
                 FOREIGN KEY (run_id) REFERENCES sync_runs(id) ON DELETE CASCADE
             );
+            CREATE TABLE IF NOT EXISTS index_prices (
+                symbol TEXT NOT NULL COLLATE NOCASE,
+                date TEXT NOT NULL,
+                open REAL,
+                high REAL,
+                low REAL,
+                close REAL NOT NULL,
+                volume REAL,
+                is_anomaly INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (symbol, date)
+            );
+            CREATE INDEX IF NOT EXISTS idx_index_prices_date ON index_prices(date);
             """
         )
         _ensure_column(connection, "instruments", "is_etf", "INTEGER NOT NULL DEFAULT 0")
@@ -414,21 +426,166 @@ def load_market_breadth(
     return frame.reindex(columns=columns)
 
 
+def save_index_prices(symbol: str, frame: pd.DataFrame, db_path: str | Path = DEFAULT_DB_PATH) -> int:
+    if frame.empty:
+        return 0
+    normalized = symbol.strip().upper()
+    if not {"date", "close"}.issubset(frame.columns):
+        raise ValueError("Index price data must include date and close columns")
+    rows = []
+    for row in frame.to_dict("records"):
+        day = pd.Timestamp(row["date"]).date().isoformat()
+        close = row.get("close")
+        if pd.isna(close):
+            continue
+        rows.append(
+            (
+                normalized,
+                day,
+                _number(row.get("open")),
+                _number(row.get("high")),
+                _number(row.get("low")),
+                float(close),
+                _number(row.get("volume")),
+                int(_boolean(row.get("is_anomaly", False))),
+            )
+        )
+    if not rows:
+        return 0
+    with connect(db_path) as connection:
+        connection.executemany(
+            """
+            INSERT INTO index_prices(symbol, date, open, high, low, close, volume, is_anomaly)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(symbol, date) DO UPDATE SET
+                open=excluded.open, high=excluded.high, low=excluded.low,
+                close=excluded.close, volume=excluded.volume,
+                is_anomaly=excluded.is_anomaly
+            """,
+            rows,
+        )
+    return len(rows)
+
+
+def load_index_prices(
+    symbols: list[str],
+    start: str | None = None,
+    end: str | None = None,
+    db_path: str | Path = DEFAULT_DB_PATH,
+) -> pd.DataFrame:
+    cols = ["symbol", "date", "open", "high", "low", "close", "volume", "is_anomaly"]
+    if not symbols:
+        return pd.DataFrame(columns=cols)
+    placeholders = ",".join("?" for _ in symbols)
+    conditions = [f"symbol IN ({placeholders})"]
+    params: list[object] = [symbol.upper() for symbol in symbols]
+    if start:
+        conditions.append("date >= ?")
+        params.append(start)
+    if end:
+        conditions.append("date <= ?")
+        params.append(end)
+    with connect(db_path) as connection:
+        return pd.read_sql_query(
+            f"SELECT symbol, date, open, high, low, close, volume, is_anomaly FROM index_prices WHERE {' AND '.join(conditions)} ORDER BY date",
+            connection,
+            params=params,
+            parse_dates=["date"],
+        )
+
+
+def load_index_range_performance(
+    symbols: list[str],
+    start: str,
+    end: str,
+    db_path: str | Path = DEFAULT_DB_PATH,
+) -> pd.DataFrame:
+    columns = ["symbol", "first_close", "last_close", "first_date", "last_date", "sessions", "change_pct"]
+    if not symbols:
+        return pd.DataFrame(columns=columns)
+    norm_symbols = [symbol.upper() for symbol in symbols]
+    placeholders = ",".join("?" for _ in norm_symbols)
+    with connect(db_path) as connection:
+        frame = pd.read_sql_query(
+            f"""
+            WITH windowed AS (
+                SELECT symbol, date, close,
+                       ROW_NUMBER() OVER (PARTITION BY symbol ORDER BY date) AS first_row,
+                       ROW_NUMBER() OVER (PARTITION BY symbol ORDER BY date DESC) AS last_row,
+                       COUNT(*) OVER (PARTITION BY symbol) AS sessions
+                FROM index_prices
+                WHERE symbol IN ({placeholders}) AND date >= ? AND date <= ?
+            )
+            SELECT symbol,
+                   MAX(CASE WHEN first_row = 1 THEN close END) AS win_first_close,
+                   MAX(CASE WHEN first_row = 1 THEN date END) AS win_first_date,
+                   MAX(CASE WHEN last_row = 1 THEN close END) AS last_close,
+                   MAX(CASE WHEN last_row = 1 THEN date END) AS last_date,
+                   MAX(sessions) AS sessions
+            FROM windowed
+            GROUP BY symbol
+            """,
+            connection,
+            params=(*norm_symbols, start, end),
+        )
+        prior = pd.read_sql_query(
+            f"""
+            SELECT p.symbol, p.date AS prior_date, p.close AS prior_close
+            FROM index_prices p
+            JOIN (
+                SELECT symbol, MAX(date) AS max_date
+                FROM index_prices
+                WHERE symbol IN ({placeholders}) AND date < ?
+                GROUP BY symbol
+            ) latest
+              ON p.symbol = latest.symbol AND p.date = latest.max_date
+            """,
+            connection,
+            params=(*norm_symbols, start),
+        )
+    if frame.empty:
+        return pd.DataFrame(columns=columns)
+    if not prior.empty:
+        frame = frame.merge(prior, on="symbol", how="left")
+    else:
+        frame["prior_date"] = pd.NA
+        frame["prior_close"] = pd.NA
+    has_prior = frame["prior_close"].notna() & (pd.to_numeric(frame["prior_close"], errors="coerce") > 0)
+    frame["first_close"] = frame["win_first_close"].where(~has_prior, frame["prior_close"])
+    frame["first_date"] = frame["win_first_date"].where(~has_prior, frame["prior_date"])
+    denom = pd.to_numeric(frame["first_close"], errors="coerce").where(
+        pd.to_numeric(frame["first_close"], errors="coerce") != 0
+    )
+    frame["change_pct"] = (pd.to_numeric(frame["last_close"], errors="coerce") / denom - 1.0) * 100.0
+    return frame.reindex(columns=columns)
+
+
 def load_symbol_range_performance(
     symbols: list[str],
     start: str,
     end: str,
     db_path: str | Path = DEFAULT_DB_PATH,
 ) -> pd.DataFrame:
-    columns = ["symbol", "first_close", "last_close", "sessions", "change_pct"]
+    columns = [
+        "symbol",
+        "first_close",
+        "last_close",
+        "first_date",
+        "last_date",
+        "sessions",
+        "max_day_jump",
+        "change_pct",
+    ]
     if not symbols:
         return pd.DataFrame(columns=columns)
-    placeholders = ",".join("?" for _ in symbols)
+    norm_symbols = [symbol.upper() for symbol in symbols]
+    placeholders = ",".join("?" for _ in norm_symbols)
     with connect(db_path) as connection:
         frame = pd.read_sql_query(
             f"""
-            WITH ranked AS (
+            WITH windowed AS (
                 SELECT symbol, date, close,
+                       LAG(close) OVER (PARTITION BY symbol ORDER BY date) AS prev_close,
                        ROW_NUMBER() OVER (PARTITION BY symbol ORDER BY date) AS first_row,
                        ROW_NUMBER() OVER (PARTITION BY symbol ORDER BY date DESC) AS last_row,
                        COUNT(*) OVER (PARTITION BY symbol) AS sessions
@@ -436,20 +593,56 @@ def load_symbol_range_performance(
                 WHERE symbol IN ({placeholders}) AND date >= ? AND date <= ?
             )
             SELECT symbol,
-                   MAX(CASE WHEN first_row = 1 THEN close END) AS first_close,
+                   MAX(CASE WHEN first_row = 1 THEN close END) AS win_first_close,
+                   MAX(CASE WHEN first_row = 1 THEN date END) AS win_first_date,
                    MAX(CASE WHEN last_row = 1 THEN close END) AS last_close,
-                   MAX(sessions) AS sessions
-            FROM ranked
+                   MAX(CASE WHEN last_row = 1 THEN date END) AS last_date,
+                   MAX(sessions) AS sessions,
+                   MAX(CASE WHEN prev_close > 0 THEN ABS(close / prev_close - 1.0) ELSE 0.0 END) AS win_max_jump
+            FROM windowed
             GROUP BY symbol
             """,
             connection,
-            params=(*[symbol.upper() for symbol in symbols], start, end),
+            params=(*norm_symbols, start, end),
         )
-    if not frame.empty:
-        denominator = frame["first_close"].where(frame["first_close"] != 0)
-        frame["change_pct"] = (frame["last_close"] / denominator - 1) * 100
+        prior = pd.read_sql_query(
+            f"""
+            SELECT p.symbol, p.date AS prior_date, p.close AS prior_close
+            FROM prices p
+            JOIN (
+                SELECT symbol, MAX(date) AS max_date
+                FROM prices
+                WHERE symbol IN ({placeholders}) AND date < ?
+                GROUP BY symbol
+            ) latest
+              ON p.symbol = latest.symbol AND p.date = latest.max_date
+            """,
+            connection,
+            params=(*norm_symbols, start),
+        )
+    if frame.empty:
+        return pd.DataFrame(columns=columns)
+    if not prior.empty:
+        frame = frame.merge(prior, on="symbol", how="left")
     else:
-        frame["change_pct"] = pd.Series(dtype=float)
+        frame["prior_date"] = pd.NA
+        frame["prior_close"] = pd.NA
+
+    has_prior = frame["prior_close"].notna() & (pd.to_numeric(frame["prior_close"], errors="coerce") > 0)
+    frame["first_close"] = frame["win_first_close"].where(~has_prior, frame["prior_close"])
+    frame["first_date"] = frame["win_first_date"].where(~has_prior, frame["prior_date"])
+
+    prior_num = pd.to_numeric(frame["prior_close"], errors="coerce")
+    win_first_num = pd.to_numeric(frame["win_first_close"], errors="coerce")
+    boundary_jump = (
+        (win_first_num / prior_num.where(prior_num > 0) - 1.0).abs().fillna(0.0)
+    )
+    frame["max_day_jump"] = frame[["win_max_jump"]].assign(boundary=boundary_jump).max(axis=1)
+
+    denominator = pd.to_numeric(frame["first_close"], errors="coerce").where(
+        pd.to_numeric(frame["first_close"], errors="coerce") != 0
+    )
+    frame["change_pct"] = (pd.to_numeric(frame["last_close"], errors="coerce") / denominator - 1.0) * 100.0
     return frame.reindex(columns=columns)
 
 
