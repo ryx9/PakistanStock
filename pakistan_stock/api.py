@@ -21,6 +21,8 @@ from pakistan_stock.database import (
     DEFAULT_DB_PATH,
     initialize,
     load_coverage,
+    load_index_prices,
+    load_index_range_performance,
     load_latest_debt_market_snapshot,
     load_latest_market_snapshot,
     load_market_breadth,
@@ -92,6 +94,9 @@ def _frame_records(frame: pd.DataFrame) -> list[dict[str, Any]]:
     return [{str(k): _clean_value(v) for k, v in row.items()} for row in records]
 
 
+_CORP_ACTION_JUMP_THRESHOLD = 0.40
+
+
 def _snapshot_timestamp(frame: pd.DataFrame) -> pd.Timestamp | None:
     if frame.empty or "_retrieved_at" not in frame:
         return None
@@ -99,6 +104,13 @@ def _snapshot_timestamp(frame: pd.DataFrame) -> pd.Timestamp | None:
         return pd.to_datetime(frame["_retrieved_at"].iloc[0], utc=True)
     except (TypeError, ValueError):
         return None
+
+
+def _snapshot_local_date(frame: pd.DataFrame) -> str | None:
+    observed = _snapshot_timestamp(frame)
+    if observed is None:
+        return None
+    return observed.tz_convert("Asia/Karachi").date().isoformat()
 
 
 def _freshness_info(frame: pd.DataFrame) -> dict[str, Any]:
@@ -180,21 +192,52 @@ def _universe_symbols(
     return [symbol for symbol in board["symbol"].astype(str).tolist() if symbol in equity_symbols]
 
 
-def _period_performance(
+def _period_performance_detailed(
     market: pd.DataFrame,
     symbols: list[str],
     preset: str,
     start: str,
     end: str,
 ) -> pd.DataFrame:
+    cols = ["symbol", "period_return_pct", "last_date", "max_day_jump", "stale_reconciled"]
     if not symbols:
-        return pd.DataFrame(columns=["symbol", "period_return_pct"])
+        return pd.DataFrame(columns=cols)
     if preset == "1D":
         values = market.loc[market["symbol"].astype(str).isin(symbols), ["symbol", "change_pct"]].copy()
         values["period_return_pct"] = pd.to_numeric(values["change_pct"], errors="coerce")
-        return values[["symbol", "period_return_pct"]]
+        values["last_date"] = _snapshot_local_date(market)
+        values["max_day_jump"] = 0.0
+        values["stale_reconciled"] = False
+        return values[cols]
+
     perf = load_symbol_range_performance(symbols, start, end, db_path=_db_path())
-    if not perf.empty and "sessions" in perf:
+    if perf.empty:
+        return pd.DataFrame(columns=cols)
+
+    perf["stale_reconciled"] = False
+    snap_date = _snapshot_local_date(market)
+    if snap_date and end >= snap_date and not market.empty and "price" in market:
+        snap_prices = market[["symbol", "price"]].copy()
+        snap_prices["symbol"] = snap_prices["symbol"].astype(str).str.upper()
+        snap_prices["snap_price"] = pd.to_numeric(snap_prices["price"], errors="coerce")
+        perf = perf.merge(snap_prices[["symbol", "snap_price"]], on="symbol", how="left")
+        first_num = pd.to_numeric(perf["first_close"], errors="coerce")
+        last_num = pd.to_numeric(perf["last_close"], errors="coerce")
+        snap_num = pd.to_numeric(perf["snap_price"], errors="coerce")
+        stale_mask = (
+            perf["last_date"].notna()
+            & (perf["last_date"].astype(str) < snap_date)
+            & snap_num.notna()
+            & (snap_num > 0)
+            & first_num.notna()
+            & (first_num > 0)
+        )
+        if stale_mask.any():
+            perf.loc[stale_mask, "change_pct"] = (snap_num[stale_mask] / first_num[stale_mask] - 1.0) * 100.0
+            perf.loc[stale_mask, "last_close"] = snap_num[stale_mask]
+            perf.loc[stale_mask, "stale_reconciled"] = True
+
+    if "sessions" in perf:
         try:
             span_days = (date.fromisoformat(end) - date.fromisoformat(start)).days
         except ValueError:
@@ -203,7 +246,20 @@ def _period_performance(
         if span_days >= 45 and max_sessions >= 30:
             short_mask = pd.to_numeric(perf["sessions"], errors="coerce").fillna(0) < 12
             perf.loc[short_mask, "change_pct"] = pd.NA
-    return perf[["symbol", "change_pct"]].rename(columns={"change_pct": "period_return_pct"})
+
+    perf = perf.rename(columns={"change_pct": "period_return_pct"})
+    return perf.reindex(columns=cols)
+
+
+def _period_performance(
+    market: pd.DataFrame,
+    symbols: list[str],
+    preset: str,
+    start: str,
+    end: str,
+) -> pd.DataFrame:
+    detailed = _period_performance_detailed(market, symbols, preset, start, end)
+    return detailed[["symbol", "period_return_pct"]]
 
 
 def _performance_board(
@@ -304,17 +360,114 @@ def _return_since_index(index: pd.DataFrame, cutoff: date) -> float | None:
     return (last / first - 1) * 100
 
 
-def _price_return_since(prices: pd.DataFrame, cutoff: date) -> float | None:
+def _price_return_since(
+    prices: pd.DataFrame,
+    cutoff: date,
+    live_price: float | None = None,
+    snap_date: str | None = None,
+) -> float | None:
     if prices.empty:
         return None
-    available = prices[prices["date"].dt.date >= cutoff].sort_values("date")
-    if len(available) < 2:
+    ordered = prices.sort_values("date")
+    prior = ordered[ordered["date"].dt.date < cutoff]
+    available = ordered[ordered["date"].dt.date >= cutoff]
+    if not prior.empty:
+        first = _finite(prior.iloc[-1]["close"])
+    elif not available.empty:
+        first = _finite(available.iloc[0]["close"])
+    else:
         return None
-    first = _finite(available.iloc[0]["close"])
-    last = _finite(available.iloc[-1]["close"])
+
+    last_row = available.iloc[-1] if not available.empty else ordered.iloc[-1]
+    last_hist_date = last_row["date"].date().isoformat()
+    last = _finite(last_row["close"])
+    if (
+        snap_date
+        and live_price is not None
+        and live_price > 0
+        and last_hist_date < snap_date
+        and cutoff.isoformat() <= snap_date
+    ):
+        last = live_price
+    elif len(available) < 2 and prior.empty:
+        return None
     if first is None or last is None or first == 0:
         return None
     return (last / first - 1) * 100
+
+
+def _history_window_return(
+    full_history: pd.DataFrame,
+    range_preset: str,
+    range_start: str,
+    range_end: str,
+    quote: dict[str, Any],
+    snap_date: str | None,
+) -> dict[str, Any]:
+    if range_preset == "1D":
+        return {
+            "return_pct": _finite(quote.get("change_pct")),
+            "prices_latest_date": _clean_value(full_history["date"].max()) if not full_history.empty else None,
+            "stale_reconciled": False,
+            "max_day_jump": 0.0,
+        }
+    if full_history.empty:
+        return {
+            "return_pct": None,
+            "prices_latest_date": None,
+            "stale_reconciled": False,
+            "max_day_jump": 0.0,
+        }
+    ordered = full_history.sort_values("date")
+    ordered = ordered[ordered["date"] <= pd.Timestamp(range_end)]
+    if ordered.empty:
+        return {
+            "return_pct": None,
+            "prices_latest_date": None,
+            "stale_reconciled": False,
+            "max_day_jump": 0.0,
+        }
+    prior = ordered[ordered["date"] < pd.Timestamp(range_start)] if range_start > "1990-01-01" else pd.DataFrame()
+    in_win = ordered[ordered["date"] >= pd.Timestamp(range_start)] if range_start > "1990-01-01" else ordered
+    if not prior.empty:
+        base_row = prior.iloc[-1]
+        base_close = _finite(base_row["close"])
+        jump_series = ordered[ordered["date"] >= base_row["date"]]["close"].pct_change().abs().dropna()
+    elif not in_win.empty:
+        base_close = _finite(in_win.iloc[0]["close"])
+        jump_series = in_win["close"].pct_change().abs().dropna()
+    else:
+        base_close = None
+        jump_series = pd.Series(dtype=float)
+
+    last_row = ordered.iloc[-1]
+    last_hist_date = _clean_value(last_row["date"])
+    last_hist_close = _finite(last_row["close"])
+    live_price = _finite(quote.get("price"))
+    stale_reconciled = bool(
+        snap_date
+        and range_end >= snap_date
+        and isinstance(last_hist_date, str)
+        and last_hist_date < snap_date
+        and live_price is not None
+        and live_price > 0
+        and base_close is not None
+        and base_close > 0
+    )
+    end_price = live_price if stale_reconciled else last_hist_close
+    has_span = len(in_win) > 1 or (not prior.empty and len(in_win) >= 1) or stale_reconciled
+    ret_pct = (
+        ((end_price / base_close) - 1.0) * 100.0
+        if (has_span and end_price is not None and base_close is not None and base_close > 0)
+        else None
+    )
+    max_jump = float(jump_series.max()) if not jump_series.empty else 0.0
+    return {
+        "return_pct": ret_pct,
+        "prices_latest_date": last_hist_date,
+        "stale_reconciled": stale_reconciled,
+        "max_day_jump": max_jump,
+    }
 
 
 def _enrich_company_indicators(history: pd.DataFrame) -> pd.DataFrame:
@@ -623,6 +776,9 @@ def get_overview(
         internals = {
             "mode": "series",
             "series": _frame_records(merged_idx),
+            "benchmark_indices": _frame_records(
+                load_index_range_performance(["KSE100", "ALLSHR", "KSE30", "KMI30"], range_start, range_end, db_path=db)
+            ),
         }
 
     advanced: dict[str, Any] | None = None
@@ -1063,9 +1219,9 @@ def get_stock_detail(
 
     summary_stats = summarize(visible)
     last = enriched.iloc[-1]
-    selected_range_return = (
-        _finite(quote.get("change_pct")) if range == "1D" else summary_stats["change_pct"]
-    )
+    snap_date = _snapshot_local_date(market)
+    win_ret = _history_window_return(full_history, range, range_start, range_end, quote, snap_date)
+    selected_range_return = win_ret["return_pct"]
     close_price = _finite(quote.get("price")) or float(last["close"])
     last52 = full_history.sort_values("date").tail(252)
     range_high = float(last52["high"].max()) if "high" in last52 and last52["high"].notna().any() else float(last52["close"].max())
@@ -1087,9 +1243,10 @@ def get_stock_detail(
     today = date.today()
     five_year_start = (today - timedelta(days=1826)).isoformat()
     sector_history = load_prices(peer_symbols, five_year_start, range_end, db_path=db) if peer_symbols else pd.DataFrame()
+    kse100_history = load_index_prices(["KSE100"], (today - timedelta(days=1900)).isoformat(), range_end, db_path=db)
     market_symbols = (
         market.sort_values("market_cap", ascending=False)["symbol"].astype(str).head(80).tolist()
-        if not market.empty
+        if not market.empty and kse100_history.empty
         else []
     )
     market_history = load_prices(market_symbols, five_year_start, range_end, db_path=db) if market_symbols else pd.DataFrame()
@@ -1099,6 +1256,12 @@ def get_stock_detail(
     sector_quotes = market[market["symbol"].astype(str).isin(peer_symbols)] if not market.empty else pd.DataFrame()
     daily_sector = _weighted_snapshot_return(sector_quotes)
     daily_market = _weighted_snapshot_return(market)
+    if not kse100_history.empty and len(kse100_history) >= 2:
+        k_sorted = kse100_history.sort_values("date")
+        k_prev = _finite(k_sorted.iloc[-2]["close"])
+        k_curr = _finite(k_sorted.iloc[-1]["close"])
+        if k_prev and k_curr and k_prev > 0:
+            daily_market = (k_curr / k_prev - 1.0) * 100.0
 
     windows = [
         ("1D", today),
@@ -1118,9 +1281,13 @@ def get_stock_detail(
             sec_ret = _finite(daily_sector)
             mkt_ret = _finite(daily_market)
         else:
-            s_ret = _price_return_since(full_history, cutoff)
+            s_ret = _price_return_since(full_history, cutoff, live_price=close_price, snap_date=snap_date)
             sec_ret = _return_since_index(sector_index, cutoff)
-            mkt_ret = _return_since_index(market_index, cutoff)
+            mkt_ret = (
+                _price_return_since(kse100_history, cutoff)
+                if not kse100_history.empty
+                else _return_since_index(market_index, cutoff)
+            )
         return_rows.append(
             {
                 "period": label,
@@ -1266,10 +1433,9 @@ def _build_stock_ai_context(
         visible = enriched.tail(1)
     summary_stats = summarize(visible)
     last = enriched.iloc[-1]
-
-    selected_range_return = (
-        _finite(quote.get("change_pct")) if range_preset == "1D" else summary_stats["change_pct"]
-    )
+    snap_date = _snapshot_local_date(market)
+    win_ret = _history_window_return(full_history, range_preset, range_start, range_end, quote, snap_date)
+    selected_range_return = win_ret["return_pct"]
     close_price = _finite(quote.get("price")) or _finite(last["close"])
     last52 = full_history.sort_values("date").tail(252)
     high52 = (
@@ -1320,12 +1486,30 @@ def _build_stock_ai_context(
                 }
             )
 
+    has_corp_action = float(win_ret.get("max_day_jump") or 0.0) > _CORP_ACTION_JUMP_THRESHOLD
+    perf_payload: dict[str, Any] = {
+        "latest_close": _r(close_price),
+        "selected_range_return_pct": _r(selected_range_return),
+        "psx_screener_1y_return_pct": _r(quote.get("change_1y_pct")),
+        "annualized_volatility_pct": _r(summary_stats["volatility_pct"]),
+        "max_drawdown_pct": _r(max_drawdown),
+        "52w_low": _r(low52),
+        "52w_high": _r(high52),
+        "distance_from_52w_high_pct": _r(dist_high),
+        "distance_from_52w_low_pct": _r(dist_low),
+    }
+    if has_corp_action:
+        perf_payload["unadjusted_corporate_action_warning"] = True
+        perf_payload["max_single_day_move_pct"] = _r(float(win_ret["max_day_jump"]) * 100.0)
+
     ctx = {
         "scope": "stock",
         "symbol": sym,
         "name": name,
         "sector": sector,
         "freshness": freshness["label"],
+        "prices_latest_date": win_ret.get("prices_latest_date"),
+        "stale_history_reconciled_with_snapshot": bool(win_ret.get("stale_reconciled")),
         "range": range_preset,
         "range_start": range_start,
         "range_end": range_end,
@@ -1333,16 +1517,7 @@ def _build_stock_ai_context(
         "sessions_in_window": summary_stats["sessions"],
         "flagged_anomaly_bars": flagged_bars,
         "fundamentals": fundamentals,
-        "performance": {
-            "latest_close": _r(close_price),
-            "selected_range_return_pct": _r(selected_range_return),
-            "annualized_volatility_pct": _r(summary_stats["volatility_pct"]),
-            "max_drawdown_pct": _r(max_drawdown),
-            "52w_low": _r(low52),
-            "52w_high": _r(high52),
-            "distance_from_52w_high_pct": _r(dist_high),
-            "distance_from_52w_low_pct": _r(dist_low),
-        },
+        "performance": perf_payload,
         "technicals_latest": {
             "date": _clean_value(last.get("date")),
             "sma_20": _r(last.get("sma_20")),
@@ -1428,10 +1603,12 @@ def _build_sector_ai_context(
     for col in ("market_cap", "price", "change_pct", "pe_ratio", "dividend_yield", "volume_avg_30d"):
         if col in members:
             members[col] = pd.to_numeric(members[col], errors="coerce")
-    perf = _period_performance(market, symbols, range_preset, range_start, range_end)
+    perf = _period_performance_detailed(market, symbols, range_preset, range_start, range_end)
     members = members.merge(perf, on="symbol", how="left")
     if range_preset == "1D":
         members["period_return_pct"] = members["period_return_pct"].fillna(members["change_pct"])
+    members["period_return_pct"] = pd.to_numeric(members["period_return_pct"], errors="coerce")
+    members["max_day_jump"] = pd.to_numeric(members.get("max_day_jump"), errors="coerce").fillna(0.0)
 
     lookback_start = (date.fromisoformat(range_end) - timedelta(days=450)).isoformat()
     technical = load_prices(symbols, lookback_start, range_end, db_path=db)
@@ -1444,7 +1621,16 @@ def _build_sector_ai_context(
         above50 = int((latest["close"] >= latest["sma_50"]).sum())
         above200 = int((latest["close"] >= latest["sma_200"]).sum())
 
-    ranked = members.sort_values("period_return_pct", ascending=False)
+    valid_ret = members[members["period_return_pct"].notna()].copy()
+    clean_mask = valid_ret["max_day_jump"] <= _CORP_ACTION_JUMP_THRESHOLD
+    clean_ret = valid_ret[clean_mask].copy() if clean_mask.any() else valid_ret.copy()
+    clean_caps = pd.to_numeric(clean_ret.get("market_cap"), errors="coerce").fillna(0.0).clip(lower=0.0)
+    cap_weighted_ret = (
+        float(np.average(clean_ret["period_return_pct"], weights=clean_caps))
+        if not clean_ret.empty and clean_caps.sum() > 0
+        else (float(clean_ret["period_return_pct"].mean()) if not clean_ret.empty else None)
+    )
+    ranked = clean_ret.sort_values("period_return_pct", ascending=False)
     def _pick(df: pd.DataFrame) -> list[dict[str, Any]]:
         return [
             {
@@ -1467,7 +1653,9 @@ def _build_sector_ai_context(
         "range_end": range_end,
         "summary": {
             "constituents": len(members),
-            "equal_avg_return_pct": _r(members["period_return_pct"].mean()),
+            "cap_weighted_return_pct": _r(cap_weighted_ret),
+            "median_return_pct": _r(clean_ret["period_return_pct"].median() if not clean_ret.empty else None),
+            "equal_avg_return_pct": _r(clean_ret["period_return_pct"].mean() if not clean_ret.empty else None),
             "cap_weighted_1d_pct": _r(_weighted_snapshot_return(members)),
             "market_cap_total": _clean_value(members["market_cap"].sum(min_count=1)),
             "avg_pe": _r(
@@ -1586,17 +1774,24 @@ def _build_market_ai_context(
         return {"scope": "market", "empty": True, "freshness": freshness["label"]}, "Market Overview"
 
     symbols = _universe_symbols(market, coverage)
-    board = _performance_board(market, symbols, range_preset, range_start, range_end)
+    board = market[market["symbol"].astype(str).isin(symbols)].copy()
+    detailed = _period_performance_detailed(market, symbols, range_preset, range_start, range_end)
+    board = board.merge(detailed, on="symbol", how="left")
     board = _attach_names(board, coverage)
     board["period_return_pct"] = pd.to_numeric(board["period_return_pct"], errors="coerce")
+    board["max_day_jump"] = pd.to_numeric(board.get("max_day_jump"), errors="coerce").fillna(0.0)
     active = board[board["traded_today"].fillna(False).astype(bool)].copy() if (range_preset == "1D" and "traded_today" in board) else board.copy()
     active = active[active["period_return_pct"].notna()].copy()
+
+    clean_mask = active["max_day_jump"] <= _CORP_ACTION_JUMP_THRESHOLD
+    corp_outliers = active[~clean_mask].copy()
+    clean = active[clean_mask].copy() if clean_mask.any() else active.copy()
 
     up = int((active["period_return_pct"] > 0).sum())
     down = int((active["period_return_pct"] < 0).sum())
     flat = int((active["period_return_pct"] == 0).sum())
 
-    sector_df = active.copy()
+    sector_df = clean.copy()
     sector_df["sector_name"] = sector_df["sector_name"].fillna("Unclassified").astype(str)
     sector_agg = (
         sector_df.groupby("sector_name", as_index=False)
@@ -1612,7 +1807,7 @@ def _build_market_ai_context(
         for r in sector_agg.to_dict("records")
     ]
 
-    ranked = active.sort_values("period_return_pct", ascending=False)
+    ranked = clean.sort_values("period_return_pct", ascending=False)
     def _movers(df: pd.DataFrame) -> list[dict[str, Any]]:
         return [
             {
@@ -1625,24 +1820,88 @@ def _build_market_ai_context(
             for r in df.to_dict("records")
         ]
 
-    caps = pd.to_numeric(active["market_cap"], errors="coerce").fillna(0)
-    rets = active["period_return_pct"].fillna(0)
+    caps = pd.to_numeric(clean["market_cap"], errors="coerce").fillna(0)
+    rets = clean["period_return_pct"].fillna(0)
     cap_weighted = float(np.average(rets, weights=caps)) if caps.sum() > 0 else None
     equal_weighted = float(rets.mean()) if not rets.empty else None
+    median_ret = float(rets.median()) if not rets.empty else None
 
-    ctx = {
+    benchmark_indices: list[dict[str, Any]] = []
+    idx_names = ["KSE100", "ALLSHR", "KSE30", "KMI30"]
+    if range_preset == "1D":
+        idx_hist = load_index_prices(idx_names, (date.today() - timedelta(days=30)).isoformat(), range_end, db_path=db)
+        if not idx_hist.empty:
+            for idx_sym in idx_names:
+                sub = idx_hist[idx_hist["symbol"].astype(str) == idx_sym].sort_values("date")
+                if len(sub) >= 2:
+                    prev_c = _finite(sub.iloc[-2]["close"])
+                    curr_c = _finite(sub.iloc[-1]["close"])
+                    if prev_c and curr_c and prev_c > 0:
+                        benchmark_indices.append(
+                            {
+                                "symbol": idx_sym,
+                                "latest_date": _clean_value(sub.iloc[-1]["date"]),
+                                "first_close": _r(prev_c),
+                                "latest_close": _r(curr_c),
+                                "period_return_pct": _r((curr_c / prev_c - 1.0) * 100.0),
+                            }
+                        )
+    else:
+        idx_perf = load_index_range_performance(idx_names, range_start, range_end, db_path=db)
+        for row in idx_perf.to_dict("records"):
+            benchmark_indices.append(
+                {
+                    "symbol": row.get("symbol"),
+                    "first_date": row.get("first_date"),
+                    "latest_date": row.get("last_date"),
+                    "first_close": _r(row.get("first_close")),
+                    "latest_close": _r(row.get("last_close")),
+                    "period_return_pct": _r(row.get("change_pct")),
+                }
+            )
+
+    corp_outlier_rows = []
+    if not corp_outliers.empty:
+        corp_outliers["abs_ret"] = corp_outliers["period_return_pct"].abs()
+        for row in corp_outliers.sort_values("abs_ret", ascending=False).head(5).to_dict("records"):
+            corp_outlier_rows.append(
+                {
+                    "symbol": row.get("symbol"),
+                    "raw_unadjusted_return_pct": _r(row.get("period_return_pct")),
+                    "max_single_day_move_pct": _r(float(row.get("max_day_jump") or 0.0) * 100.0),
+                }
+            )
+
+    prices_latest = (
+        _clean_value(active["last_date"].dropna().max())
+        if "last_date" in active and active["last_date"].notna().any()
+        else None
+    )
+    reconciled_count = (
+        int(active["stale_reconciled"].fillna(False).astype(bool).sum())
+        if "stale_reconciled" in active
+        else 0
+    )
+
+    ctx: dict[str, Any] = {
         "scope": "market",
         "freshness": freshness["label"],
+        "prices_latest_date": prices_latest,
+        "stale_history_reconciled_count": reconciled_count,
         "range": range_preset,
         "range_start": range_start,
         "range_end": range_end,
+        "benchmark_indices": benchmark_indices,
         "breadth": {
             "active_count": len(active),
+            "clean_count": len(clean),
+            "unadjusted_corp_action_excluded_count": len(corp_outliers),
             "advancers": up,
             "decliners": down,
             "unchanged": flat,
             "net_breadth": up - down,
-            "cap_weighted_avg_return_pct": _r(cap_weighted),
+            "cap_weighted_return_pct": _r(cap_weighted),
+            "median_return_pct": _r(median_ret),
             "equal_weighted_avg_return_pct": _r(equal_weighted),
         },
         "top_5_sectors": sector_rows[:5],
@@ -1650,6 +1909,8 @@ def _build_market_ai_context(
         "top_5_gainers": _movers(ranked.head(5)),
         "top_5_decliners": _movers(ranked.tail(5).iloc[::-1]) if len(ranked) > 5 else [],
     }
+    if corp_outlier_rows:
+        ctx["unadjusted_corporate_action_outliers"] = corp_outlier_rows
     return ctx, f"Market · {range_preset}"
 
 

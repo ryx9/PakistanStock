@@ -532,3 +532,109 @@ def test_market_map_supports_volume_percentile_magnitude_and_equal_weight(tmp_pa
     assert eq_map.status_code == 200
     assert all(n["map_size"] == 1.0 for n in eq_map.json()["nodes"])
 
+
+def test_stale_history_reconciliation_and_market_benchmark_grounding(tmp_path, monkeypatch):
+    from pakistan_stock.database import initialize, save_index_prices, save_market_snapshot, save_prices, save_universe
+
+    db_path = tmp_path / "grounding.sqlite3"
+    initialize(db_path)
+    save_universe(
+        pd.DataFrame(
+            [
+                {"symbol": "FCIBL", "name": "First Credit", "sector": "INV. BANKS"},
+                {"symbol": "BML", "name": "Bank Makramah", "sector": "COMMERCIAL BANKS"},
+                {"symbol": "OGDC", "name": "Oil & Gas", "sector": "ENERGY"},
+                {"symbol": "LUCK", "name": "Lucky Cement", "sector": "CEMENT"},
+            ]
+        ),
+        db_path,
+    )
+
+    dates = pd.date_range("2025-12-26", "2026-12-01", freq="B")
+    # FCIBL: 2025-12-31 = 15.0, smooth climb to 97.89, then 88.10 on 2026-12-01 (stale before drop to 64.22)
+    fcibl_closes = []
+    for d in dates:
+        if d <= pd.Timestamp("2025-12-31"):
+            fcibl_closes.append(15.0)
+        else:
+            frac = min(1.0, (d - pd.Timestamp("2025-12-31")).days / 330.0)
+            fcibl_closes.append(round(15.0 + frac * (97.89 - 15.0), 2))
+    fcibl_closes[-1] = 88.10
+    save_prices(
+        "FCIBL",
+        pd.DataFrame({"date": dates, "open": fcibl_closes, "high": fcibl_closes, "low": fcibl_closes, "close": fcibl_closes, "volume": [10_000] * len(dates)}),
+        db_path,
+    )
+
+    # BML: unadjusted 10x reverse split jump in Feb 2026 (5.0 -> 80.0)
+    bml_closes = [5.0 if d < pd.Timestamp("2026-02-02") else 80.0 for d in dates]
+    save_prices(
+        "BML",
+        pd.DataFrame({"date": dates, "open": bml_closes, "high": bml_closes, "low": bml_closes, "close": bml_closes, "volume": [50_000] * len(dates)}),
+        db_path,
+    )
+
+    # OGDC: 2025-12-31 = 100.0, 2026-01-01 = 105.0, 2026-12-01 = 102.0
+    ogdc_closes = [100.0 if d < pd.Timestamp("2026-01-01") else (105.0 if d == pd.Timestamp("2026-01-01") else 102.0) for d in dates]
+    save_prices(
+        "OGDC",
+        pd.DataFrame({"date": dates, "open": ogdc_closes, "high": ogdc_closes, "low": ogdc_closes, "close": ogdc_closes, "volume": [100_000] * len(dates)}),
+        db_path,
+    )
+
+    # LUCK: 2025-12-31 = 200.0, 2026-12-01 = 190.0 (-5% YTD)
+    luck_closes = [200.0 if d < pd.Timestamp("2026-01-01") else 190.0 for d in dates]
+    save_prices(
+        "LUCK",
+        pd.DataFrame({"date": dates, "open": luck_closes, "high": luck_closes, "low": luck_closes, "close": luck_closes, "volume": [80_000] * len(dates)}),
+        db_path,
+    )
+
+    save_market_snapshot(
+        pd.DataFrame(
+            [
+                {"symbol": "FCIBL", "sector_name": "INV. BANKS", "price": 64.22, "change_pct": -10.01, "change_1y_pct": 347.21, "pe_ratio": 85.63, "market_cap": 4_000_000_000.0, "volume_avg_30d": 50_000.0, "traded_today": True},
+                {"symbol": "BML", "sector_name": "COMMERCIAL BANKS", "price": 80.0, "change_pct": 0.0, "change_1y_pct": -39.14, "pe_ratio": 10.0, "market_cap": 60_000_000_000.0, "volume_avg_30d": 400_000.0, "traded_today": True},
+                {"symbol": "OGDC", "sector_name": "ENERGY", "price": 102.0, "change_pct": 0.0, "change_1y_pct": 2.0, "pe_ratio": 5.0, "market_cap": 500_000_000_000.0, "volume_avg_30d": 1_000_000.0, "traded_today": True},
+                {"symbol": "LUCK", "sector_name": "CEMENT", "price": 190.0, "change_pct": 0.0, "change_1y_pct": -5.0, "pe_ratio": 8.0, "market_cap": 300_000_000_000.0, "volume_avg_30d": 200_000.0, "traded_today": True},
+            ]
+        ),
+        "2026-12-06T12:00:00+00:00",
+        db_path,
+    )
+
+    save_index_prices(
+        "KSE100",
+        pd.DataFrame(
+            [
+                {"date": "2025-12-31", "close": 174_000.0, "volume": 100_000_000.0},
+                {"date": "2026-01-01", "close": 176_000.0, "volume": 110_000_000.0},
+                {"date": "2026-12-04", "close": 177_480.0, "volume": 120_000_000.0},
+            ]
+        ),
+        db_path,
+    )
+
+    monkeypatch.setenv("PSX_DB_PATH", str(db_path))
+
+    # Stock AI context should reconcile FCIBL to live price 64.22 (328.13% vs 15.0, NOT 487.33% vs 88.10)
+    stock_ctx, _ = api_module._build_stock_ai_context("FCIBL", "YTD", None, None)
+    assert stock_ctx["stale_history_reconciled_with_snapshot"] is True
+    assert stock_ctx["prices_latest_date"] == "2026-12-01"
+    assert stock_ctx["performance"]["latest_close"] == 64.22
+    assert stock_ctx["performance"]["selected_range_return_pct"] == 328.13
+    assert stock_ctx["performance"]["psx_screener_1y_return_pct"] == 347.21
+
+    # OGDC YTD anchors to 2025-12-31 close (100.0 -> 102.0 = +2.0%, not 105.0 -> 102.0 = -2.86%)
+    ogdc_ctx, _ = api_module._build_stock_ai_context("OGDC", "YTD", None, None)
+    assert ogdc_ctx["performance"]["selected_range_return_pct"] == 2.0
+
+    # Market AI context should include KSE100 benchmark (+2.0% YTD), exclude BML (+1500% jump) from clean stats
+    mkt_ctx, _ = api_module._build_market_ai_context("YTD", None, None)
+    kse100 = next(b for b in mkt_ctx["benchmark_indices"] if b["symbol"] == "KSE100")
+    assert kse100["period_return_pct"] == 2.0
+    assert mkt_ctx["breadth"]["unadjusted_corp_action_excluded_count"] == 1
+    assert mkt_ctx["unadjusted_corporate_action_outliers"][0]["symbol"] == "BML"
+    assert mkt_ctx["breadth"]["cap_weighted_return_pct"] < 2.0
+
+
