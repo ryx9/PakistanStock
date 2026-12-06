@@ -25,19 +25,48 @@ function qs(params: Record<string, string | number | boolean | undefined | null>
   return encoded ? `?${encoded}` : '';
 }
 
-async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, init);
-  if (!res.ok) {
-    let detail = `HTTP ${res.status}`;
+async function fetchJson<T>(url: string, init?: RequestInit, timeoutMs = 45_000): Promise<T> {
+  const method = (init?.method || 'GET').toUpperCase();
+  const attempts = method === 'GET' ? 2 : 1;
+
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), timeoutMs);
     try {
-      const data = await res.json();
-      if (data?.detail) detail = String(data.detail);
-    } catch {
-      // ignore non-json error body
+      const res = await fetch(url, {
+        ...init,
+        signal: init?.signal ?? controller.signal,
+      });
+      if (!res.ok) {
+        let detail = `HTTP ${res.status}`;
+        try {
+          const data = await res.json();
+          if (data?.detail) detail = String(data.detail);
+        } catch {
+          // ignore non-json error body
+        }
+        throw new Error(detail);
+      }
+      return (await res.json()) as T;
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') {
+        throw new Error('Request timed out waiting for the local API server. Please retry.');
+      }
+      if (error instanceof TypeError) {
+        if (attempt + 1 < attempts) {
+          await new Promise((resolve) => window.setTimeout(resolve, 350));
+          continue;
+        }
+        throw new Error(
+          'Could not reach the local API server (connection dropped or server restarting). Confirm uvicorn is running and retry.'
+        );
+      }
+      throw error;
+    } finally {
+      window.clearTimeout(timer);
     }
-    throw new Error(detail);
   }
-  return res.json() as Promise<T>;
+  throw new Error('Request failed unexpectedly.');
 }
 
 export const api = {
@@ -219,9 +248,13 @@ export const api = {
   aiStatus: () => fetchJson<AiStatusResponse>('/api/ai/status'),
 
   aiAnalyze: (payload: AiAnalyzeRequest) =>
-    fetchJson<AiAnalyzeResponse>('/api/ai/analyze', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    }),
+    fetchJson<AiAnalyzeResponse>(
+      '/api/ai/analyze',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      },
+      90_000
+    ),
 };

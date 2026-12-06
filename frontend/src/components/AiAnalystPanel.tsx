@@ -141,6 +141,10 @@ export function AiAnalystPanel({
 
   const analyzeMutation = useMutation({
     mutationFn: async (nextMessages: ChatTurn[]) => {
+      const recent = nextMessages.slice(-6).map((m) => ({
+        role: m.role,
+        content: m.content.length > 900 ? `${m.content.slice(0, 885)}...[truncated]` : m.content,
+      }));
       return api.aiAnalyze({
         scope,
         symbol,
@@ -150,7 +154,7 @@ export function AiAnalystPanel({
         start: range === 'Custom' ? customStart : undefined,
         end: range === 'Custom' ? customEnd : undefined,
         model: selectedModel || undefined,
-        messages: nextMessages.map((m) => ({ role: m.role, content: m.content })),
+        messages: recent,
       });
     },
     onSuccess: (res) => {
@@ -432,6 +436,7 @@ export function AiAnalystPanel({
           <textarea
             rows={2}
             value={input}
+            maxLength={1500}
             disabled={!isConfigured || analyzeMutation.isPending}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => {

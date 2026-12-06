@@ -17,14 +17,17 @@ DEFAULT_DB_PATH = Path(os.getenv("PSX_DB_PATH", "data/market.sqlite3"))
 def connect(db_path: str | Path = DEFAULT_DB_PATH) -> sqlite3.Connection:
     path = Path(db_path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    connection = sqlite3.connect(path)
+    connection = sqlite3.connect(path, timeout=30.0)
     connection.row_factory = sqlite3.Row
+    connection.execute("PRAGMA busy_timeout = 15000")
     connection.execute("PRAGMA foreign_keys = ON")
     return connection
 
 
 def initialize(db_path: str | Path = DEFAULT_DB_PATH) -> None:
     with connect(db_path) as connection:
+        connection.execute("PRAGMA journal_mode = WAL")
+        connection.execute("PRAGMA synchronous = NORMAL")
         connection.executescript(
             """
             CREATE TABLE IF NOT EXISTS instruments (
@@ -699,6 +702,26 @@ def load_latest_debt_market_snapshot(
     for row in rows:
         grouped.setdefault(row["category"], []).append(json.loads(row["payload_json"]))
     return {category: pd.DataFrame(items) for category, items in grouped.items()}
+
+
+def load_instruments(db_path: str | Path = DEFAULT_DB_PATH) -> pd.DataFrame:
+    with connect(db_path) as connection:
+        return pd.read_sql_query(
+            """
+            SELECT symbol, name, sector, is_etf, is_debt, is_gem
+            FROM instruments
+            ORDER BY symbol
+            """,
+            connection,
+        )
+
+
+def load_price_date_bounds(db_path: str | Path = DEFAULT_DB_PATH) -> tuple[str | None, str | None]:
+    with connect(db_path) as connection:
+        row = connection.execute("SELECT MIN(date), MAX(date) FROM prices").fetchone()
+    if not row:
+        return None, None
+    return row[0], row[1]
 
 
 def load_coverage(db_path: str | Path = DEFAULT_DB_PATH) -> pd.DataFrame:

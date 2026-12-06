@@ -11,9 +11,8 @@ from dotenv import load_dotenv
 load_dotenv()
 
 DEFAULT_MODEL_PREFERENCE = [
-    "openai/gpt-oss-120b",
-    "qwen/qwen3.8-27b",
     "openai/gpt-oss-20b",
+    "qwen/qwen3.8-27b",
 ]
 
 _NON_CHAT_TOKENS = (
@@ -30,7 +29,8 @@ _NON_CHAT_TOKENS = (
 DEFAULT_SYSTEM_PROMPT = (
     "You are a concise, quantitative Pakistan Stock Exchange (PSX) market data analyst. "
     "Analyze only the supplied market metrics, technical indicators, and comparison tables descriptively. "
-    "Use clear Markdown structure (short headings, bullet points, and compact comparisons where helpful). "
+    "Keep responses brief and readable (under ~250 words: short headings, tight bullets, and compact tables). "
+    "Express prices in PKR / Rs. (never ₹). "
     "When summarizing whole-market performance, prioritize official PSX benchmark indices (e.g., KSE100, ALLSHR), "
     "cap-weighted return, and median stock return; never present an equal-weighted average alone as 'the market' "
     "when it diverges from breadth, median, or KSE-100. "
@@ -42,6 +42,48 @@ DEFAULT_SYSTEM_PROMPT = (
 
 _MODELS_CACHE: dict[str, Any] = {"expires_at": 0.0, "models": []}
 _key_rotation = cycle(range(1_000_000))
+
+_MAX_SYSTEM_CHARS = 4200
+_MAX_USER_MSG_CHARS = 1200
+_MAX_ASSISTANT_MSG_CHARS = 800
+_MAX_HISTORY_TURNS = 6
+_MAX_TOTAL_PROMPT_CHARS = 7600
+
+
+def _truncate_text(text: str, limit: int) -> str:
+    cleaned = text.strip()
+    if len(cleaned) <= limit:
+        return cleaned
+    return cleaned[: max(0, limit - 15)].rstrip() + "...[truncated]"
+
+
+def _prepare_messages_within_budget(
+    system_prompt: str,
+    messages: list[dict[str, str]],
+    *,
+    max_turns: int = _MAX_HISTORY_TURNS,
+    max_total_chars: int = _MAX_TOTAL_PROMPT_CHARS,
+) -> list[dict[str, str]]:
+    sys_content = _truncate_text(system_prompt or DEFAULT_SYSTEM_PROMPT, _MAX_SYSTEM_CHARS)
+    cleaned_msgs: list[dict[str, str]] = []
+    for msg in messages:
+        content = str(msg.get("content") or "").strip()
+        role = str(msg.get("role") or "user").strip()
+        if not content or role not in {"user", "assistant"}:
+            continue
+        limit = _MAX_USER_MSG_CHARS if role == "user" else _MAX_ASSISTANT_MSG_CHARS
+        cleaned_msgs.append({"role": role, "content": _truncate_text(content, limit)})
+
+    recent = cleaned_msgs[-max_turns:] if len(cleaned_msgs) > max_turns else list(cleaned_msgs)
+    while len(recent) > 1 and (len(sys_content) + sum(len(m["content"]) for m in recent)) > max_total_chars:
+        recent.pop(0)
+
+    if len(recent) == 1 and (len(sys_content) + len(recent[0]["content"])) > max_total_chars:
+        available_for_sys = max(1200, max_total_chars - min(len(recent[0]["content"]), _MAX_USER_MSG_CHARS))
+        sys_content = _truncate_text(sys_content, available_for_sys)
+        recent[0]["content"] = _truncate_text(recent[0]["content"], max(400, max_total_chars - len(sys_content)))
+
+    return [{"role": "system", "content": sys_content}, *recent]
 
 
 def _load_keys() -> list[str]:
@@ -99,12 +141,15 @@ class GroqAnalyzer:
 
     def _ordered_preference(self, available: list[str]) -> list[str]:
         env_model = os.getenv("GROQ_MODEL", "").strip()
+        pool = list(available)
+        if "openai/gpt-oss-20b" in pool and env_model != "openai/gpt-oss-120b":
+            pool = [m for m in pool if m != "openai/gpt-oss-120b"]
         preferred = [m for m in [env_model, *DEFAULT_MODEL_PREFERENCE] if m]
         ordered: list[str] = []
         for model in preferred:
-            if model in available and model not in ordered:
+            if model in pool and model not in ordered:
                 ordered.append(model)
-        for model in sorted(available):
+        for model in sorted(pool):
             if model not in ordered:
                 ordered.append(model)
         return ordered
@@ -153,7 +198,7 @@ class GroqAnalyzer:
         model: str | None = None,
         system_prompt: str | None = None,
         temperature: float = 0.25,
-        max_tokens: int = 1200,
+        max_tokens: int = 700,
     ) -> dict[str, Any]:
         if not self._keys:
             raise RuntimeError(
@@ -170,49 +215,77 @@ class GroqAnalyzer:
             if fallback not in candidate_models:
                 candidate_models.append(fallback)
 
-        full_messages = [
-            {"role": "system", "content": system_prompt or DEFAULT_SYSTEM_PROMPT},
-            *[{"role": m["role"], "content": m["content"]} for m in messages if m.get("content")],
-        ]
+        bounded_max_tokens = min(max(int(max_tokens), 120), 900)
+        full_messages = _prepare_messages_within_budget(
+            system_prompt or DEFAULT_SYSTEM_PROMPT,
+            messages,
+        )
 
         errors: list[str] = []
         for candidate_model in candidate_models:
             model_not_found = False
+            req_messages = full_messages
+            req_max_tokens = bounded_max_tokens
+            retried_compact = False
+
             for key in self._rotated_keys():
-                try:
-                    response = requests.post(
-                        self.endpoint,
-                        headers={"Authorization": f"Bearer {key}"},
-                        json={
-                            "model": candidate_model,
-                            "messages": full_messages,
-                            "temperature": temperature,
-                            "max_tokens": max_tokens,
-                        },
-                        timeout=45,
-                    )
-                except requests.RequestException as error:
-                    errors.append(f"{candidate_model}: connection error ({error.__class__.__name__})")
-                    continue
-
-                if response.ok:
-                    payload = response.json()
-                    content = payload["choices"][0]["message"]["content"].strip()
-                    return {
-                        "answer": content,
-                        "model": payload.get("model") or candidate_model,
-                        "usage": payload.get("usage") or {},
+                while True:
+                    body: dict[str, Any] = {
+                        "model": candidate_model,
+                        "messages": req_messages,
+                        "temperature": temperature,
+                        "max_tokens": req_max_tokens,
                     }
+                    if "gpt-oss" in candidate_model.lower():
+                        body["reasoning_effort"] = "low"
+                    try:
+                        response = requests.post(
+                            self.endpoint,
+                            headers={"Authorization": f"Bearer {key}"},
+                            json=body,
+                            timeout=25,
+                        )
+                    except requests.RequestException as error:
+                        errors.append(f"{candidate_model}: connection error ({error.__class__.__name__})")
+                        break
 
-                detail = _extract_error_detail(response)
-                if response.status_code == 404 or "model_not_found" in detail or "decommissioned" in detail.lower():
-                    errors.append(f"{candidate_model}: {detail}")
-                    model_not_found = True
+                    if response.ok:
+                        payload = response.json()
+                        content = (payload["choices"][0]["message"].get("content") or "").strip()
+                        return {
+                            "answer": content,
+                            "model": payload.get("model") or candidate_model,
+                            "usage": payload.get("usage") or {},
+                        }
+
+                    detail = _extract_error_detail(response)
+                    lowered = detail.lower()
+                    is_token_limit = response.status_code == 413 or any(
+                        tok in lowered
+                        for tok in ("request too large", "context_length", "reduce the length", "rate_limit_exceeded")
+                    )
+                    if is_token_limit and not retried_compact:
+                        retried_compact = True
+                        req_messages = _prepare_messages_within_budget(
+                            system_prompt or DEFAULT_SYSTEM_PROMPT,
+                            messages[-1:],
+                            max_turns=1,
+                            max_total_chars=3600,
+                        )
+                        req_max_tokens = min(req_max_tokens, 450)
+                        continue
+
+                    if response.status_code == 404 or "model_not_found" in lowered or "decommissioned" in lowered:
+                        errors.append(f"{candidate_model}: {detail}")
+                        model_not_found = True
+                        break
+                    if response.status_code in {401, 403, 413, 429} or response.status_code >= 500:
+                        errors.append(detail)
+                        break
+                    raise RuntimeError(detail)
+
+                if model_not_found:
                     break
-                if response.status_code in {401, 403, 429} or response.status_code >= 500:
-                    errors.append(detail)
-                    continue
-                raise RuntimeError(detail)
 
             if model_not_found:
                 continue

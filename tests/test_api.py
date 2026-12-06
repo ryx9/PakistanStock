@@ -183,16 +183,16 @@ def test_ai_status_and_multiscope_analyze_endpoints(tmp_path, monkeypatch):
     monkeypatch.setattr(
         api_module.GroqAnalyzer,
         "list_chat_models",
-        lambda self, force_refresh=False: ["openai/gpt-oss-120b", "qwen/qwen3.8-27b"],
+        lambda self, force_refresh=False: ["openai/gpt-oss-20b", "qwen/qwen3.8-27b"],
     )
 
     captured: list[dict] = []
 
-    def fake_chat(self, messages, model=None, system_prompt=None, temperature=0.25, max_tokens=1200):
+    def fake_chat(self, messages, model=None, system_prompt=None, temperature=0.25, max_tokens=700):
         captured.append({"messages": messages, "model": model, "system_prompt": system_prompt})
         return {
             "answer": "## Analysis\nGrounded reply.",
-            "model": model or "openai/gpt-oss-120b",
+            "model": model or "openai/gpt-oss-20b",
             "usage": {"total_tokens": 128},
         }
 
@@ -205,7 +205,8 @@ def test_ai_status_and_multiscope_analyze_endpoints(tmp_path, monkeypatch):
     status_body = status.json()
     assert status_body["configured"] is True
     assert status_body["key_count"] >= 1
-    assert "openai/gpt-oss-120b" in status_body["models"]
+    assert "openai/gpt-oss-20b" in status_body["models"]
+    assert status_body["default_model"] == "openai/gpt-oss-20b"
     assert "gsk_test_dummy_key_1" not in status.text
 
     stock_res = client.post(
@@ -289,7 +290,7 @@ def test_groq_analyzer_rotates_keys_and_falls_back_on_404(monkeypatch):
         def json(self) -> dict:
             return self._payload
 
-    calls: list[tuple[str, str]] = []
+    calls: list[tuple[str, str, dict]] = []
 
     def fake_get(url, headers, timeout):
         return DummyResp(
@@ -298,13 +299,14 @@ def test_groq_analyzer_rotates_keys_and_falls_back_on_404(monkeypatch):
                 "data": [
                     {"id": "whisper-large-v3", "active": True},
                     {"id": "openai/gpt-oss-120b", "active": True},
+                    {"id": "openai/gpt-oss-20b", "active": True},
                     {"id": "qwen/qwen3.8-27b", "active": True},
                 ]
             },
         )
 
     def fake_post(url, headers, json, timeout):
-        calls.append((json["model"], headers["Authorization"]))
+        calls.append((json["model"], headers["Authorization"], json))
         if json["model"] == "dead-model":
             return DummyResp(
                 404,
@@ -328,18 +330,85 @@ def test_groq_analyzer_rotates_keys_and_falls_back_on_404(monkeypatch):
     analyzer = llm_module.GroqAnalyzer()
     models = analyzer.list_chat_models(force_refresh=True)
     assert "whisper-large-v3" not in models
-    assert models == ["openai/gpt-oss-120b", "qwen/qwen3.8-27b"]
+    assert "openai/gpt-oss-120b" not in models
+    assert models == ["openai/gpt-oss-20b", "qwen/qwen3.8-27b"]
 
     result = analyzer.chat(
         messages=[{"role": "user", "content": "Analyze"}],
         model="dead-model",
     )
     assert result["answer"] == "Recovered via fallback."
-    assert result["model"] == "openai/gpt-oss-120b"
+    assert result["model"] == "openai/gpt-oss-20b"
     assert calls[0][0] == "dead-model"
-    assert calls[1][0] == "openai/gpt-oss-120b"
-    assert calls[2][0] == "openai/gpt-oss-120b"
+    assert calls[1][0] == "openai/gpt-oss-20b"
+    assert calls[2][0] == "openai/gpt-oss-20b"
+    assert calls[1][2].get("reasoning_effort") == "low"
+    assert calls[1][2].get("max_tokens") == 700
     assert calls[1][1] != calls[2][1]
+
+
+def test_groq_analyzer_enforces_token_budget_and_retries_413(monkeypatch):
+    from pakistan_stock import llm as llm_module
+
+    monkeypatch.setenv("GROQ_KEY_1", "gsk_dummy_budget")
+    monkeypatch.delenv("GROQ_KEY_2", raising=False)
+    monkeypatch.delenv("GROQ_KEY_3", raising=False)
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    llm_module._MODELS_CACHE["expires_at"] = 0.0
+    llm_module._MODELS_CACHE["models"] = []
+
+    class DummyResp:
+        def __init__(self, status_code: int, payload: dict, reason: str = ""):
+            self.status_code = status_code
+            self._payload = payload
+            self.reason = reason
+
+        @property
+        def ok(self) -> bool:
+            return 200 <= self.status_code < 300
+
+        def json(self) -> dict:
+            return self._payload
+
+    monkeypatch.setattr(
+        llm_module.requests,
+        "get",
+        lambda url, headers, timeout: DummyResp(200, {"data": [{"id": "openai/gpt-oss-20b", "active": True}]}),
+    )
+
+    sent_payloads: list[dict] = []
+
+    def fake_post(url, headers, json, timeout):
+        sent_payloads.append(json)
+        if len(sent_payloads) == 1:
+            return DummyResp(413, {"error": {"message": "Request too large for TPM limit"}}, "Payload Too Large")
+        return DummyResp(
+            200,
+            {
+                "model": json["model"],
+                "choices": [{"message": {"content": "Compact reply."}}],
+                "usage": {"total_tokens": 90},
+            },
+        )
+
+    monkeypatch.setattr(llm_module.requests, "post", fake_post)
+
+    long_history = [
+        {"role": "user" if i % 2 == 0 else "assistant", "content": ("word " * 600).strip()}
+        for i in range(10)
+    ]
+    res = llm_module.GroqAnalyzer().chat(
+        messages=long_history,
+        system_prompt="SYS " + ("x" * 6000),
+    )
+    assert res["answer"] == "Compact reply."
+    assert len(sent_payloads) == 2
+    first_chars = sum(len(m["content"]) for m in sent_payloads[0]["messages"])
+    second_chars = sum(len(m["content"]) for m in sent_payloads[1]["messages"])
+    assert first_chars <= llm_module._MAX_TOTAL_PROMPT_CHARS + 50
+    assert second_chars < first_chars
+    assert len(sent_payloads[1]["messages"]) == 2
+    assert sent_payloads[1]["max_tokens"] <= 450
 
 
 def test_stat_anomaly_sanitization_and_sector_metrics(tmp_path, monkeypatch):

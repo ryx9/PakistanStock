@@ -23,9 +23,11 @@ from pakistan_stock.database import (
     load_coverage,
     load_index_prices,
     load_index_range_performance,
+    load_instruments,
     load_latest_debt_market_snapshot,
     load_latest_market_snapshot,
     load_market_breadth,
+    load_price_date_bounds,
     load_prices,
     load_sync_failures,
     load_sync_runs,
@@ -540,9 +542,8 @@ def get_health() -> dict[str, Any]:
     db = _db_path()
     initialize(db)
     market = load_latest_market_snapshot(db)
-    coverage = load_coverage(db)
-    earliest = coverage["first_date"].dropna().min() if not coverage.empty else None
-    latest = coverage["latest_date"].dropna().max() if not coverage.empty else None
+    instruments = load_instruments(db)
+    earliest, latest = load_price_date_bounds(db)
     return {
         "ok": True,
         "worker_alive": _worker_alive(),
@@ -550,7 +551,7 @@ def get_health() -> dict[str, Any]:
         "earliest_date": _clean_value(earliest),
         "latest_date": _clean_value(latest),
         "sectors": _sector_names(market),
-        "instrument_count": int(len(coverage)),
+        "instrument_count": int(len(instruments)),
         "snapshot_count": int(len(market)),
     }
 
@@ -563,9 +564,9 @@ def get_catalog(
 ) -> dict[str, Any]:
     db = _db_path()
     catalog = search_instruments(q, db_path=db)
-    coverage = load_coverage(db)
-    if not catalog.empty and not coverage.empty:
-        catalog = catalog.merge(coverage[["symbol", "is_debt", "is_etf", "is_gem"]], on="symbol", how="left")
+    instruments = load_instruments(db)
+    if not catalog.empty and not instruments.empty:
+        catalog = catalog.merge(instruments[["symbol", "is_debt", "is_etf", "is_gem"]], on="symbol", how="left")
         for col in ("is_debt", "is_etf", "is_gem"):
             catalog[col] = catalog[col].fillna(0).astype(int)
     else:
@@ -878,16 +879,16 @@ def get_market_map(
 ) -> dict[str, Any]:
     db = _db_path()
     market = load_latest_market_snapshot(db)
-    coverage = load_coverage(db)
+    instruments = load_instruments(db)
     freshness = _freshness_info(market)
-    earliest = _clean_value(coverage["first_date"].dropna().min()) if not coverage.empty else None
-    range_start, range_end = _range_bounds(range, start, end, earliest)
+    earliest, _ = load_price_date_bounds(db)
+    range_start, range_end = _range_bounds(range, start, end, _clean_value(earliest))
 
     if market.empty:
         return {"empty": True, "freshness": freshness, "nodes": []}
 
     compare_list = [s.strip().upper() for s in compare_symbols.split(",") if s.strip()]
-    symbols = _universe_symbols(market, coverage, universe, compare_list)
+    symbols = _universe_symbols(market, instruments, universe, compare_list)
     if not symbols:
         return {
             "empty": True,
@@ -898,7 +899,7 @@ def get_market_map(
         }
 
     frame = market[market["symbol"].astype(str).isin(symbols)].copy()
-    frame = _attach_names(frame, coverage)
+    frame = _attach_names(frame, instruments)
     performance = _period_performance(market, symbols, range, range_start, range_end)
     frame = frame.merge(performance, on="symbol", how="left")
 
@@ -988,15 +989,15 @@ def get_sectors(
 ) -> dict[str, Any]:
     db = _db_path()
     market = load_latest_market_snapshot(db)
-    coverage = load_coverage(db)
+    instruments = load_instruments(db)
     freshness = _freshness_info(market)
-    earliest = _clean_value(coverage["first_date"].dropna().min()) if not coverage.empty else None
-    range_start, range_end = _range_bounds(range, start, end, earliest)
+    earliest, _ = load_price_date_bounds(db)
+    range_start, range_end = _range_bounds(range, start, end, _clean_value(earliest))
 
     if market.empty:
         return {"freshness": freshness, "range_start": range_start, "range_end": range_end, "sectors": []}
 
-    symbols = _universe_symbols(market, coverage)
+    symbols = _universe_symbols(market, instruments)
     frame = market[market["symbol"].astype(str).isin(symbols)].copy()
     perf = _period_performance(market, symbols, range, range_start, range_end)
     frame = frame.merge(perf, on="symbol", how="left")
@@ -1042,17 +1043,17 @@ def get_sector_detail(
 ) -> dict[str, Any]:
     db = _db_path()
     market = load_latest_market_snapshot(db)
-    coverage = load_coverage(db)
+    instruments = load_instruments(db)
     freshness = _freshness_info(market)
-    earliest = _clean_value(coverage["first_date"].dropna().min()) if not coverage.empty else None
-    range_start, range_end = _range_bounds(range, start, end, earliest)
+    earliest, _ = load_price_date_bounds(db)
+    range_start, range_end = _range_bounds(range, start, end, _clean_value(earliest))
 
     symbols = _sector_symbols(market, sector_name)
     if not symbols:
         raise HTTPException(status_code=404, detail=f"Sector '{sector_name}' not found")
 
     members = market[market["symbol"].astype(str).isin(symbols)].copy()
-    members = _attach_names(members, coverage)
+    members = _attach_names(members, instruments)
     for col in ("market_cap", "price", "change_pct", "pe_ratio", "dividend_yield", "volume_avg_30d"):
         if col in members:
             members[col] = pd.to_numeric(members[col], errors="coerce")
@@ -1173,14 +1174,13 @@ def get_stock_detail(
 ) -> dict[str, Any]:
     db = _db_path()
     sym = symbol.strip().upper()
-    catalog = search_instruments("", db_path=db)
-    coverage = load_coverage(db)
+    instruments = load_instruments(db)
     market = load_latest_market_snapshot(db)
     freshness = _freshness_info(market)
-    earliest = _clean_value(coverage["first_date"].dropna().min()) if not coverage.empty else None
-    range_start, range_end = _range_bounds(range, start, end, earliest)
+    earliest, _ = load_price_date_bounds(db)
+    range_start, range_end = _range_bounds(range, start, end, _clean_value(earliest))
 
-    cat_row = catalog[catalog["symbol"].astype(str) == sym] if not catalog.empty else pd.DataFrame()
+    cat_row = instruments[instruments["symbol"].astype(str) == sym] if not instruments.empty else pd.DataFrame()
     quote_row = market[market["symbol"].astype(str) == sym] if not market.empty else pd.DataFrame()
     if cat_row.empty and quote_row.empty:
         raise HTTPException(status_code=404, detail=f"Symbol '{sym}' not found")
@@ -1309,7 +1309,7 @@ def get_stock_detail(
     peers_table: list[dict[str, Any]] = []
     if peer_symbols:
         peers_df = _performance_board(market, peer_symbols, range, range_start, range_end)
-        peers_df = _attach_names(peers_df, coverage)
+        peers_df = _attach_names(peers_df, instruments)
         peers_df = peers_df.sort_values("period_return_pct", ascending=False)
         peers_table = _frame_records(peers_df)
 
@@ -1372,14 +1372,13 @@ def _build_stock_ai_context(
 ) -> tuple[dict[str, Any], str]:
     db = _db_path()
     sym = symbol.strip().upper()
-    catalog = search_instruments("", db_path=db)
-    coverage = load_coverage(db)
+    instruments = load_instruments(db)
     market = load_latest_market_snapshot(db)
     freshness = _freshness_info(market)
-    earliest = _clean_value(coverage["first_date"].dropna().min()) if not coverage.empty else None
-    range_start, range_end = _range_bounds(range_preset, start, end, earliest)
+    earliest, _ = load_price_date_bounds(db)
+    range_start, range_end = _range_bounds(range_preset, start, end, _clean_value(earliest))
 
-    cat_row = catalog[catalog["symbol"].astype(str) == sym] if not catalog.empty else pd.DataFrame()
+    cat_row = instruments[instruments["symbol"].astype(str) == sym] if not instruments.empty else pd.DataFrame()
     quote_row = market[market["symbol"].astype(str) == sym] if not market.empty else pd.DataFrame()
     if cat_row.empty and quote_row.empty:
         raise HTTPException(status_code=404, detail=f"Symbol '{sym}' not found")
@@ -1548,16 +1547,16 @@ def _build_sector_ai_context(
 ) -> tuple[dict[str, Any], str]:
     db = _db_path()
     market = load_latest_market_snapshot(db)
-    coverage = load_coverage(db)
+    instruments = load_instruments(db)
     freshness = _freshness_info(market)
-    earliest = _clean_value(coverage["first_date"].dropna().min()) if not coverage.empty else None
-    range_start, range_end = _range_bounds(range_preset, start, end, earliest)
+    earliest, _ = load_price_date_bounds(db)
+    range_start, range_end = _range_bounds(range_preset, start, end, _clean_value(earliest))
 
     if market.empty:
         return {"scope": "sector", "empty": True, "freshness": freshness["label"]}, "Sectors"
 
     if not sector_name:
-        symbols = _universe_symbols(market, coverage)
+        symbols = _universe_symbols(market, instruments)
         frame = market[market["symbol"].astype(str).isin(symbols)].copy()
         perf = _period_performance(market, symbols, range_preset, range_start, range_end)
         frame = frame.merge(perf, on="symbol", how="left")
@@ -1599,7 +1598,7 @@ def _build_sector_ai_context(
         raise HTTPException(status_code=404, detail=f"Sector '{sector_name}' not found")
 
     members = market[market["symbol"].astype(str).isin(symbols)].copy()
-    members = _attach_names(members, coverage)
+    members = _attach_names(members, instruments)
     for col in ("market_cap", "price", "change_pct", "pe_ratio", "dividend_yield", "volume_avg_30d"):
         if col in members:
             members[col] = pd.to_numeric(members[col], errors="coerce")
@@ -1686,10 +1685,9 @@ def _build_compare_ai_context(
 ) -> tuple[dict[str, Any], str]:
     db = _db_path()
     market = load_latest_market_snapshot(db)
-    coverage = load_coverage(db)
     freshness = _freshness_info(market)
-    earliest = _clean_value(coverage["first_date"].dropna().min()) if not coverage.empty else None
-    range_start, range_end = _range_bounds(range_preset, start, end, earliest)
+    earliest, _ = load_price_date_bounds(db)
+    range_start, range_end = _range_bounds(range_preset, start, end, _clean_value(earliest))
 
     stock_symbols = set(market["symbol"].astype(str).tolist()) if not market.empty else set()
     sectors = set(_sector_names(market))
@@ -1765,19 +1763,19 @@ def _build_market_ai_context(
 ) -> tuple[dict[str, Any], str]:
     db = _db_path()
     market = load_latest_market_snapshot(db)
-    coverage = load_coverage(db)
+    instruments = load_instruments(db)
     freshness = _freshness_info(market)
-    earliest = _clean_value(coverage["first_date"].dropna().min()) if not coverage.empty else None
-    range_start, range_end = _range_bounds(range_preset, start, end, earliest)
+    earliest, _ = load_price_date_bounds(db)
+    range_start, range_end = _range_bounds(range_preset, start, end, _clean_value(earliest))
 
     if market.empty:
         return {"scope": "market", "empty": True, "freshness": freshness["label"]}, "Market Overview"
 
-    symbols = _universe_symbols(market, coverage)
+    symbols = _universe_symbols(market, instruments)
     board = market[market["symbol"].astype(str).isin(symbols)].copy()
     detailed = _period_performance_detailed(market, symbols, range_preset, range_start, range_end)
     board = board.merge(detailed, on="symbol", how="left")
-    board = _attach_names(board, coverage)
+    board = _attach_names(board, instruments)
     board["period_return_pct"] = pd.to_numeric(board["period_return_pct"], errors="coerce")
     board["max_day_jump"] = pd.to_numeric(board.get("max_day_jump"), errors="coerce").fillna(0.0)
     active = board[board["traded_today"].fillna(False).astype(bool)].copy() if (range_preset == "1D" and "traded_today" in board) else board.copy()
@@ -1944,11 +1942,11 @@ def post_ai_analyze(payload: AiAnalyzeRequest) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail="At least one chat message is required.")
 
     context_data, context_label = _build_ai_context(payload)
-    context_json = json.dumps(context_data, indent=2, ensure_ascii=False)
+    context_json = json.dumps(context_data, separators=(",", ":"), ensure_ascii=False)
     system_prompt = (
         f"{DEFAULT_SYSTEM_PROMPT}\n\n"
         f"Active PSX workspace context ({context_label}):\n"
-        f"```json\n{context_json}\n```"
+        f"{context_json}"
     )
     chat_messages = [{"role": m.role, "content": m.content} for m in payload.messages]
 
@@ -1981,7 +1979,7 @@ def post_stock_analyze(symbol: str, payload: AnalyzeRequest) -> dict[str, Any]:
 
     prompt = (
         f"Question: {payload.question}\n"
-        f"Context Data:\n{json.dumps(context_data, indent=2, ensure_ascii=False)}"
+        f"Context Data:\n{json.dumps(context_data, separators=(',', ':'), ensure_ascii=False)}"
     )
     try:
         answer = GroqAnalyzer().analyze(prompt)
@@ -2005,10 +2003,9 @@ def get_compare(
 ) -> dict[str, Any]:
     db = _db_path()
     market = load_latest_market_snapshot(db)
-    coverage = load_coverage(db)
     freshness = _freshness_info(market)
-    earliest = _clean_value(coverage["first_date"].dropna().min()) if not coverage.empty else None
-    range_start, range_end = _range_bounds(range, start, end, earliest)
+    earliest, _ = load_price_date_bounds(db)
+    range_start, range_end = _range_bounds(range, start, end, _clean_value(earliest))
 
     stock_symbols = market["symbol"].astype(str).tolist() if not market.empty else []
     sectors = _sector_names(market)
@@ -2120,17 +2117,17 @@ def get_screener(
 ) -> dict[str, Any]:
     db = _db_path()
     market = load_latest_market_snapshot(db)
-    coverage = load_coverage(db)
+    instruments = load_instruments(db)
     freshness = _freshness_info(market)
-    earliest = _clean_value(coverage["first_date"].dropna().min()) if not coverage.empty else None
-    range_start, range_end = _range_bounds(range, start, end, earliest)
+    earliest, _ = load_price_date_bounds(db)
+    range_start, range_end = _range_bounds(range, start, end, _clean_value(earliest))
 
     if market.empty:
         return {"freshness": freshness, "range_start": range_start, "range_end": range_end, "sectors": [], "rows": []}
 
-    symbols = _universe_symbols(market, coverage)
+    symbols = _universe_symbols(market, instruments)
     frame = _performance_board(market, symbols, range, range_start, range_end)
-    frame = _attach_names(frame, coverage)
+    frame = _attach_names(frame, instruments)
     frame["period_return_pct"] = pd.to_numeric(frame["period_return_pct"], errors="coerce")
 
     selected_sectors = [s.strip() for s in sectors.split(",") if s.strip()]
