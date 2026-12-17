@@ -1,6 +1,7 @@
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   Activity,
+  Award,
   BarChart3,
   Database,
   Filter,
@@ -22,6 +23,7 @@ import { CommandPalette } from './CommandPalette';
 
 const NAV_ITEMS = [
   { to: '/', label: 'Overview', icon: Activity, end: true },
+  { to: '/picks', label: 'Top Picks', icon: Award },
   { to: '/map', label: 'Market Map', icon: Grid2x2 },
   { to: '/sectors', label: 'Sectors', icon: Layers },
   { to: '/stocks/OGDC', matchPrefix: '/stocks', label: 'Stock View', icon: TrendingUp },

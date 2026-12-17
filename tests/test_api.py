@@ -8,6 +8,7 @@ from pakistan_stock.database import (
     finish_sync_run,
     initialize,
     save_debt_market_snapshot,
+    save_index_prices,
     save_market_snapshot,
     save_prices,
     save_universe,
@@ -705,5 +706,187 @@ def test_stale_history_reconciliation_and_market_benchmark_grounding(tmp_path, m
     assert mkt_ctx["breadth"]["unadjusted_corp_action_excluded_count"] == 1
     assert mkt_ctx["unadjusted_corporate_action_outliers"][0]["symbol"] == "BML"
     assert mkt_ctx["breadth"]["cap_weighted_return_pct"] < 2.0
+
+
+def test_investment_picks_endpoint_ranks_clean_equities_and_filters_traps(tmp_path, monkeypatch):
+    db_path = tmp_path / "market.sqlite3"
+    initialize(db_path)
+
+    universe = pd.DataFrame(
+        [
+            {"symbol": "POL", "name": "Pakistan Oilfields", "sector": "OIL & GAS EXPLORATION COMPANIES"},
+            {"symbol": "MEBL", "name": "Meezan Bank", "sector": "COMMERCIAL BANKS"},
+            {"symbol": "LUCK", "name": "Lucky Cement", "sector": "CEMENT"},
+            {"symbol": "TRAPNC", "name": "Defaulter Corp", "sector": "TEXTILE SPINNING"},
+            {"symbol": "SPLIT", "name": "Unadjusted Split Co", "sector": "CHEMICAL"},
+            {"symbol": "RIGHTR", "name": "Sample (Right)", "sector": "CEMENT"},
+            {"symbol": "TFC9", "name": "Sample Debt", "sector": "DEBT", "is_debt": 1},
+        ]
+    )
+    save_universe(universe, db_path)
+
+    dates = pd.date_range("2025-11-01", "2026-12-01", freq="B")
+    # POL: steady compounder +28% over window, low drawdown
+    pol_closes = [100.0 + 0.10 * i for i in range(len(dates))]
+    # MEBL: strong +35% steady uptrend
+    mebl_closes = [150.0 + 0.18 * i for i in range(len(dates))]
+    # LUCK: flat/weak -8% trend
+    luck_closes = [220.0 - 0.06 * i for i in range(len(dates))]
+    # TRAPNC: NC badge should be excluded regardless of price action
+    nc_closes = [10.0 + 0.05 * i for i in range(len(dates))]
+    # SPLIT: >40% single-day jump should be excluded
+    split_closes = [10.0 if i < len(dates) // 2 else 90.0 for i in range(len(dates))]
+
+    for sym, closes in [
+        ("POL", pol_closes),
+        ("MEBL", mebl_closes),
+        ("LUCK", luck_closes),
+        ("TRAPNC", nc_closes),
+        ("SPLIT", split_closes),
+        ("RIGHTR", pol_closes),
+    ]:
+        save_prices(
+            sym,
+            pd.DataFrame(
+                {
+                    "date": dates,
+                    "open": closes,
+                    "high": [c * 1.01 for c in closes],
+                    "low": [c * 0.99 for c in closes],
+                    "close": closes,
+                    "volume": [150_000.0] * len(dates),
+                }
+            ),
+            db_path,
+        )
+
+    save_index_prices(
+        "KSE100",
+        pd.DataFrame(
+            [
+                {"date": "2025-12-01", "close": 100_000.0, "volume": 100_000_000.0},
+                {"date": "2026-12-01", "close": 110_000.0, "volume": 110_000_000.0},
+            ]
+        ),
+        db_path,
+    )
+
+    save_market_snapshot(
+        pd.DataFrame(
+            [
+                {
+                    "symbol": "POL",
+                    "sector_name": "OIL & GAS EXPLORATION COMPANIES",
+                    "listed_in": "ALLSHR,KSE100,KMI30,PSXDIV20",
+                    "price": pol_closes[-1],
+                    "change_pct": 1.1,
+                    "market_cap": 180_000_000_000.0,
+                    "volume_avg_30d": 400_000.0,
+                    "pe_ratio": 5.5,
+                    "dividend_yield": 12.0,
+                    "free_float": 50_000_000.0,
+                    "traded_today": True,
+                },
+                {
+                    "symbol": "MEBL",
+                    "sector_name": "COMMERCIAL BANKS",
+                    "listed_in": "ALLSHR,KSE100,KSE30,KMI30",
+                    "price": mebl_closes[-1],
+                    "change_pct": 0.9,
+                    "market_cap": 350_000_000_000.0,
+                    "volume_avg_30d": 900_000.0,
+                    "pe_ratio": 7.5,
+                    "dividend_yield": 6.0,
+                    "free_float": 120_000_000.0,
+                    "traded_today": True,
+                },
+                {
+                    "symbol": "LUCK",
+                    "sector_name": "CEMENT",
+                    "listed_in": "ALLSHR,KSE100",
+                    "price": luck_closes[-1],
+                    "change_pct": -0.5,
+                    "market_cap": 200_000_000_000.0,
+                    "volume_avg_30d": 300_000.0,
+                    "pe_ratio": 24.0,
+                    "dividend_yield": 0.0,
+                    "free_float": 80_000_000.0,
+                    "traded_today": True,
+                },
+                {
+                    "symbol": "TRAPNC",
+                    "sector_name": "TEXTILE SPINNING",
+                    "listed_in": "ALLSHR",
+                    "badge": "NC",
+                    "price": nc_closes[-1],
+                    "change_pct": 3.0,
+                    "market_cap": 2_000_000_000.0,
+                    "volume_avg_30d": 500_000.0,
+                    "pe_ratio": 3.0,
+                    "dividend_yield": 0.0,
+                    "free_float": 20_000_000.0,
+                    "traded_today": True,
+                },
+                {
+                    "symbol": "SPLIT",
+                    "sector_name": "CHEMICAL",
+                    "listed_in": "ALLSHR",
+                    "price": 90.0,
+                    "change_pct": 0.0,
+                    "market_cap": 15_000_000_000.0,
+                    "volume_avg_30d": 200_000.0,
+                    "pe_ratio": 4.0,
+                    "dividend_yield": 5.0,
+                    "free_float": 30_000_000.0,
+                    "traded_today": True,
+                },
+                {
+                    "symbol": "RIGHTR",
+                    "sector_name": "CEMENT",
+                    "listed_in": "",
+                    "price": 50.0,
+                    "change_pct": 0.0,
+                    "market_cap": 1_000_000_000.0,
+                    "volume_avg_30d": 100_000.0,
+                    "traded_today": True,
+                },
+            ]
+        ),
+        "2026-12-01T10:00:00+00:00",
+        db_path,
+    )
+
+    monkeypatch.setenv("PSX_DB_PATH", str(db_path))
+    api_module._PICKS_CACHE.clear()
+    client = TestClient(api_module.app)
+
+    res = client.get("/api/picks?strategy=overall")
+    assert res.status_code == 200
+    body = res.json()
+    assert body["empty"] is False
+    ranked_symbols = [p["symbol"] for p in body["picks"]]
+    assert set(ranked_symbols) == {"POL", "MEBL", "LUCK"}
+    assert "TRAPNC" not in ranked_symbols
+    assert "SPLIT" not in ranked_symbols
+    assert "RIGHTR" not in ranked_symbols
+    assert body["screen_summary"]["excluded_non_compliant"] == 1
+    assert body["screen_summary"]["excluded_corp_action"] == 1
+    assert body["benchmarks"]["KSE100"]["ret_1y_pct"] == 10.0
+
+    # Weak downtrend LUCK with 0% dividend and 24x P/E must rank below POL & MEBL
+    assert ranked_symbols[-1] == "LUCK"
+    top_pick = body["picks"][0]
+    assert top_pick["conviction_score"] > body["picks"][-1]["conviction_score"]
+    assert len(top_pick["reasons"]) >= 1
+    assert len(top_pick["cautions"]) >= 1
+
+    # Shariah filter should keep POL and MEBL and filter out non-KMI LUCK
+    shariah = client.get("/api/picks?strategy=income_value&shariah_only=true")
+    assert shariah.status_code == 200
+    shariah_picks = shariah.json()["picks"]
+    assert {p["symbol"] for p in shariah_picks} == {"POL", "MEBL"}
+    by_sym = {p["symbol"]: p for p in shariah_picks}
+    assert by_sym["POL"]["value_income_score"] > by_sym["MEBL"]["value_income_score"]
+
 
 

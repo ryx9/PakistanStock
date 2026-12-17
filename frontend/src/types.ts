@@ -403,3 +403,104 @@ export interface AiAnalyzeResponse {
   disclaimer: string;
   context_summary: Record<string, unknown>;
 }
+
+export interface PicksStrategyProfile {
+  id: string;
+  label: string;
+  short_label: string;
+  tagline: string;
+  description: string;
+  weights: {
+    momentum: number;
+    risk_adjusted: number;
+    value_income: number;
+    liquidity_scale: number;
+    trend: number;
+  };
+}
+
+export interface PickItem {
+  rank: number;
+  symbol: string;
+  name: string;
+  sector_name: string;
+  price: number | null;
+  change_pct: number | null;
+  conviction_score: number;
+  bucket_score?: number;
+  verdict: 'High Conviction' | 'Accumulate' | 'Watchlist' | 'Pass' | string;
+  momentum_score: number | null;
+  risk_score: number | null;
+  value_income_score: number | null;
+  liquidity_scale_score: number | null;
+  trend_score: number | null;
+  ret_1m_pct: number | null;
+  ret_3m_pct: number | null;
+  ret_6m_pct: number | null;
+  ret_1y_pct: number | null;
+  alpha_1y_pct: number | null;
+  volatility_1y_pct: number | null;
+  sharpe_like: number | null;
+  max_drawdown_1y_pct: number | null;
+  positive_months_pct: number | null;
+  pe_ratio: number | null;
+  dividend_yield: number | null;
+  market_cap: number | null;
+  volume_avg_30d: number | null;
+  daily_turnover_30d: number | null;
+  rsi_14: number | null;
+  distance_from_high_pct: number | null;
+  sma_50: number | null;
+  sma_200: number | null;
+  is_kse100: boolean;
+  is_shariah: boolean;
+  index_tags: string[];
+  headline: string;
+  reasons: string[];
+  cautions: string[];
+}
+
+export interface PicksSectorLeader {
+  sector: string;
+  stocks: number;
+  avg_conviction: number | null;
+  top_conviction: number | null;
+  avg_ret_1y_pct: number | null;
+  avg_ret_3m_pct: number | null;
+  avg_div_yield_pct: number | null;
+}
+
+export interface PicksResponse {
+  empty: boolean;
+  freshness: FreshnessInfo;
+  as_of_date?: string;
+  strategy: string;
+  active_profile?: PicksStrategyProfile;
+  strategies: PicksStrategyProfile[];
+  available_sectors?: string[];
+  benchmarks: {
+    KSE100?: {
+      ret_1m_pct: number | null;
+      ret_3m_pct: number | null;
+      ret_6m_pct: number | null;
+      ret_1y_pct: number | null;
+    };
+  };
+  screen_summary: {
+    total_snapshot?: number;
+    excluded_non_equity?: number;
+    excluded_non_compliant?: number;
+    excluded_penny_or_illiquid?: number;
+    excluded_insufficient_history?: number;
+    excluded_corp_action?: number;
+    qualified_count?: number;
+    filtered_count?: number;
+    high_conviction_count?: number;
+    accumulate_count?: number;
+  };
+  spotlight: Record<string, PickItem[]>;
+  sector_leaders: PicksSectorLeader[];
+  picks: PickItem[];
+  methodology_note?: string;
+}
+

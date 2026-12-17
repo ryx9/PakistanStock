@@ -8,6 +8,7 @@ import type {
   HealthResponse,
   MapResponse,
   OverviewResponse,
+  PicksResponse,
   ScreenerResponse,
   SectorDetailResponse,
   SectorsListResponse,
@@ -233,6 +234,25 @@ export const api = {
         return_max: params.returnMax,
         sort_by: params.sortBy,
         ascending: params.ascending,
+      })}`
+    ),
+
+  picks: (params: {
+    strategy?: string;
+    sector?: string;
+    shariahOnly?: boolean;
+    kse100Only?: boolean;
+    excludeOverbought?: boolean;
+    minMarketCap?: number;
+  }) =>
+    fetchJson<PicksResponse>(
+      `/api/picks${qs({
+        strategy: params.strategy,
+        sector: params.sector,
+        shariah_only: params.shariahOnly,
+        kse100_only: params.kse100Only,
+        exclude_overbought: params.excludeOverbought,
+        min_market_cap: params.minMarketCap,
       })}`
     ),
 

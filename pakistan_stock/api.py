@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import time
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -37,6 +38,7 @@ from pakistan_stock.database import (
 )
 from pakistan_stock.llm import DEFAULT_SYSTEM_PROMPT, GroqAnalyzer
 from pakistan_stock.market_data import PSXDataProvider
+from pakistan_stock.rankings import compute_investment_picks
 from pakistan_stock.reports import build_weighted_index, correlation_matrix
 from pakistan_stock.sync_daemon import (
     acquire_sync_lock,
@@ -2165,6 +2167,56 @@ def get_screener(
         "total_matches": len(frame),
         "rows": _frame_records(frame),
     }
+
+
+_PICKS_CACHE: dict[tuple[Any, ...], tuple[float, dict[str, Any]]] = {}
+_PICKS_CACHE_TTL_SECONDS = 120.0
+
+
+@app.get("/api/picks")
+def get_investment_picks(
+    strategy: str = "overall",
+    sector: str = "",
+    shariah_only: bool = False,
+    kse100_only: bool = False,
+    exclude_overbought: bool = False,
+    min_market_cap: float = 0.0,
+) -> dict[str, Any]:
+    db = _db_path()
+    market = load_latest_market_snapshot(db)
+    freshness = _freshness_info(market)
+    cache_key = (
+        str(db.resolve()),
+        freshness.get("observed_at"),
+        strategy,
+        sector,
+        bool(shariah_only),
+        bool(kse100_only),
+        bool(exclude_overbought),
+        float(min_market_cap),
+    )
+    now = time.monotonic()
+    cached = _PICKS_CACHE.get(cache_key)
+    if cached and (now - cached[0]) < _PICKS_CACHE_TTL_SECONDS:
+        return cached[1]
+
+    result = compute_investment_picks(
+        db_path=db,
+        strategy=strategy,
+        sector=sector,
+        shariah_only=shariah_only,
+        kse100_only=kse100_only,
+        exclude_overbought=exclude_overbought,
+        min_market_cap=min_market_cap,
+    )
+    payload = {
+        "freshness": freshness,
+        **result,
+    }
+    if len(_PICKS_CACHE) >= 16:
+        _PICKS_CACHE.clear()
+    _PICKS_CACHE[cache_key] = (now, payload)
+    return payload
 
 
 @app.get("/api/coverage")
