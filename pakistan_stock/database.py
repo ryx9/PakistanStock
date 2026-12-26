@@ -103,6 +103,34 @@ def initialize(db_path: str | Path = DEFAULT_DB_PATH) -> None:
                 PRIMARY KEY (symbol, date)
             );
             CREATE INDEX IF NOT EXISTS idx_index_prices_date ON index_prices(date);
+            CREATE TABLE IF NOT EXISTS portfolios (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL UNIQUE,
+                mode TEXT NOT NULL CHECK (mode IN ('paper', 'live')),
+                description TEXT NOT NULL DEFAULT '',
+                initial_cash REAL NOT NULL DEFAULT 0.0,
+                default_fee_bps REAL NOT NULL DEFAULT 15.0,
+                default_div_wht_pct REAL NOT NULL DEFAULT 15.0,
+                is_default INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            );
+            CREATE TABLE IF NOT EXISTS trades (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                portfolio_id INTEGER NOT NULL,
+                symbol TEXT,
+                trade_type TEXT NOT NULL CHECK (trade_type IN ('BUY', 'SELL', 'DIVIDEND', 'DEPOSIT', 'WITHDRAW')),
+                trade_date TEXT NOT NULL,
+                quantity REAL NOT NULL DEFAULT 0.0,
+                price REAL NOT NULL DEFAULT 0.0,
+                fees REAL NOT NULL DEFAULT 0.0,
+                tax REAL NOT NULL DEFAULT 0.0,
+                notes TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY (portfolio_id) REFERENCES portfolios(id) ON DELETE CASCADE
+            );
+            CREATE INDEX IF NOT EXISTS idx_trades_portfolio_date ON trades(portfolio_id, trade_date, id);
+            CREATE INDEX IF NOT EXISTS idx_trades_symbol ON trades(symbol);
             """
         )
         _ensure_column(connection, "instruments", "is_etf", "INTEGER NOT NULL DEFAULT 0")
@@ -811,3 +839,297 @@ def _upsert_instrument(
         """,
         (symbol, (name or symbol).strip(), (sector or "Unclassified").strip()),
     )
+
+
+def list_portfolios(db_path: str | Path = DEFAULT_DB_PATH) -> list[dict[str, object]]:
+    with connect(db_path) as connection:
+        rows = connection.execute(
+            """
+            SELECT id, name, mode, description, initial_cash, default_fee_bps,
+                   default_div_wht_pct, is_default, created_at, updated_at
+            FROM portfolios
+            ORDER BY is_default DESC, CASE mode WHEN 'paper' THEN 0 ELSE 1 END, id ASC
+            """
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def get_portfolio(
+    portfolio_id: int, db_path: str | Path = DEFAULT_DB_PATH
+) -> dict[str, object] | None:
+    with connect(db_path) as connection:
+        row = connection.execute(
+            """
+            SELECT id, name, mode, description, initial_cash, default_fee_bps,
+                   default_div_wht_pct, is_default, created_at, updated_at
+            FROM portfolios WHERE id=?
+            """,
+            (int(portfolio_id),),
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def create_portfolio(
+    *,
+    name: str,
+    mode: str,
+    description: str = "",
+    initial_cash: float = 0.0,
+    default_fee_bps: float = 15.0,
+    default_div_wht_pct: float = 15.0,
+    is_default: bool = False,
+    db_path: str | Path = DEFAULT_DB_PATH,
+) -> dict[str, object]:
+    clean_name = name.strip()
+    if not clean_name:
+        raise ValueError("Portfolio name cannot be empty.")
+    if mode not in ("paper", "live"):
+        raise ValueError("Portfolio mode must be 'paper' or 'live'.")
+    with connect(db_path) as connection:
+        cur = connection.execute(
+            """
+            INSERT INTO portfolios(name, mode, description, initial_cash, default_fee_bps, default_div_wht_pct, is_default)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                clean_name,
+                mode,
+                description.strip(),
+                float(initial_cash),
+                float(default_fee_bps),
+                float(default_div_wht_pct),
+                int(bool(is_default)),
+            ),
+        )
+        portfolio_id = int(cur.lastrowid)
+        row = connection.execute(
+            """
+            SELECT id, name, mode, description, initial_cash, default_fee_bps,
+                   default_div_wht_pct, is_default, created_at, updated_at
+            FROM portfolios WHERE id=?
+            """,
+            (portfolio_id,),
+        ).fetchone()
+    return dict(row)
+
+
+def update_portfolio(
+    portfolio_id: int,
+    *,
+    name: str | None = None,
+    description: str | None = None,
+    initial_cash: float | None = None,
+    default_fee_bps: float | None = None,
+    default_div_wht_pct: float | None = None,
+    db_path: str | Path = DEFAULT_DB_PATH,
+) -> dict[str, object] | None:
+    updates: list[str] = []
+    params: list[object] = []
+    if name is not None:
+        clean_name = name.strip()
+        if not clean_name:
+            raise ValueError("Portfolio name cannot be empty.")
+        updates.append("name=?")
+        params.append(clean_name)
+    if description is not None:
+        updates.append("description=?")
+        params.append(description.strip())
+    if initial_cash is not None:
+        updates.append("initial_cash=?")
+        params.append(float(initial_cash))
+    if default_fee_bps is not None:
+        updates.append("default_fee_bps=?")
+        params.append(float(default_fee_bps))
+    if default_div_wht_pct is not None:
+        updates.append("default_div_wht_pct=?")
+        params.append(float(default_div_wht_pct))
+    if not updates:
+        return get_portfolio(portfolio_id, db_path)
+    updates.append("updated_at=CURRENT_TIMESTAMP")
+    params.append(int(portfolio_id))
+    with connect(db_path) as connection:
+        connection.execute(
+            f"UPDATE portfolios SET {', '.join(updates)} WHERE id=?",
+            params,
+        )
+        row = connection.execute(
+            """
+            SELECT id, name, mode, description, initial_cash, default_fee_bps,
+                   default_div_wht_pct, is_default, created_at, updated_at
+            FROM portfolios WHERE id=?
+            """,
+            (int(portfolio_id),),
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def delete_portfolio(portfolio_id: int, db_path: str | Path = DEFAULT_DB_PATH) -> bool:
+    with connect(db_path) as connection:
+        cur = connection.execute("DELETE FROM portfolios WHERE id=?", (int(portfolio_id),))
+    return cur.rowcount > 0
+
+
+def list_trades(
+    portfolio_id: int, db_path: str | Path = DEFAULT_DB_PATH
+) -> list[dict[str, object]]:
+    with connect(db_path) as connection:
+        rows = connection.execute(
+            """
+            SELECT t.id, t.portfolio_id, t.symbol, t.trade_type, t.trade_date,
+                   t.quantity, t.price, t.fees, t.tax, t.notes, t.created_at,
+                   i.name AS instrument_name, i.sector AS instrument_sector
+            FROM trades t
+            LEFT JOIN instruments i ON UPPER(i.symbol) = UPPER(t.symbol)
+            WHERE t.portfolio_id=?
+            ORDER BY t.trade_date ASC, t.id ASC
+            """,
+            (int(portfolio_id),),
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def get_trade(
+    portfolio_id: int, trade_id: int, db_path: str | Path = DEFAULT_DB_PATH
+) -> dict[str, object] | None:
+    with connect(db_path) as connection:
+        row = connection.execute(
+            """
+            SELECT id, portfolio_id, symbol, trade_type, trade_date,
+                   quantity, price, fees, tax, notes, created_at
+            FROM trades
+            WHERE portfolio_id=? AND id=?
+            """,
+            (int(portfolio_id), int(trade_id)),
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def insert_trade(
+    *,
+    portfolio_id: int,
+    symbol: str | None,
+    trade_type: str,
+    trade_date: str,
+    quantity: float,
+    price: float,
+    fees: float = 0.0,
+    tax: float = 0.0,
+    notes: str = "",
+    db_path: str | Path = DEFAULT_DB_PATH,
+) -> dict[str, object]:
+    norm_symbol = symbol.strip().upper() if symbol and symbol.strip() else None
+    with connect(db_path) as connection:
+        cur = connection.execute(
+            """
+            INSERT INTO trades(portfolio_id, symbol, trade_type, trade_date, quantity, price, fees, tax, notes)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                int(portfolio_id),
+                norm_symbol,
+                trade_type,
+                trade_date,
+                float(quantity),
+                float(price),
+                float(fees),
+                float(tax),
+                notes.strip(),
+            ),
+        )
+        trade_id = int(cur.lastrowid)
+        connection.execute(
+            "UPDATE portfolios SET updated_at=CURRENT_TIMESTAMP WHERE id=?",
+            (int(portfolio_id),),
+        )
+        row = connection.execute(
+            """
+            SELECT id, portfolio_id, symbol, trade_type, trade_date,
+                   quantity, price, fees, tax, notes, created_at
+            FROM trades WHERE id=?
+            """,
+            (trade_id,),
+        ).fetchone()
+    return dict(row)
+
+
+def update_trade(
+    portfolio_id: int,
+    trade_id: int,
+    *,
+    symbol: str | None,
+    trade_type: str,
+    trade_date: str,
+    quantity: float,
+    price: float,
+    fees: float,
+    tax: float,
+    notes: str,
+    db_path: str | Path = DEFAULT_DB_PATH,
+) -> dict[str, object] | None:
+    norm_symbol = symbol.strip().upper() if symbol and symbol.strip() else None
+    with connect(db_path) as connection:
+        cur = connection.execute(
+            """
+            UPDATE trades
+            SET symbol=?, trade_type=?, trade_date=?, quantity=?, price=?, fees=?, tax=?, notes=?
+            WHERE portfolio_id=? AND id=?
+            """,
+            (
+                norm_symbol,
+                trade_type,
+                trade_date,
+                float(quantity),
+                float(price),
+                float(fees),
+                float(tax),
+                notes.strip(),
+                int(portfolio_id),
+                int(trade_id),
+            ),
+        )
+        if cur.rowcount == 0:
+            return None
+        connection.execute(
+            "UPDATE portfolios SET updated_at=CURRENT_TIMESTAMP WHERE id=?",
+            (int(portfolio_id),),
+        )
+        row = connection.execute(
+            """
+            SELECT id, portfolio_id, symbol, trade_type, trade_date,
+                   quantity, price, fees, tax, notes, created_at
+            FROM trades WHERE id=?
+            """,
+            (int(trade_id),),
+        ).fetchone()
+    return dict(row)
+
+
+def delete_trade(
+    portfolio_id: int, trade_id: int, db_path: str | Path = DEFAULT_DB_PATH
+) -> bool:
+    with connect(db_path) as connection:
+        cur = connection.execute(
+            "DELETE FROM trades WHERE portfolio_id=? AND id=?",
+            (int(portfolio_id), int(trade_id)),
+        )
+        if cur.rowcount > 0:
+            connection.execute(
+                "UPDATE portfolios SET updated_at=CURRENT_TIMESTAMP WHERE id=?",
+                (int(portfolio_id),),
+            )
+    return cur.rowcount > 0
+
+
+def clear_portfolio_trades(
+    portfolio_id: int, db_path: str | Path = DEFAULT_DB_PATH
+) -> int:
+    with connect(db_path) as connection:
+        cur = connection.execute(
+            "DELETE FROM trades WHERE portfolio_id=?",
+            (int(portfolio_id),),
+        )
+        connection.execute(
+            "UPDATE portfolios SET updated_at=CURRENT_TIMESTAMP WHERE id=?",
+            (int(portfolio_id),),
+        )
+    return int(cur.rowcount)
