@@ -504,3 +504,228 @@ export interface PicksResponse {
   methodology_note?: string;
 }
 
+export type PortfolioMode = 'paper' | 'live';
+export type TradeType = 'BUY' | 'SELL' | 'DIVIDEND' | 'DEPOSIT' | 'WITHDRAW';
+
+export interface PortfolioMeta {
+  id: number;
+  name: string;
+  mode: PortfolioMode;
+  description: string;
+  initial_cash: number;
+  default_fee_bps: number;
+  default_div_wht_pct: number;
+  is_default: boolean;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface PortfolioSummary {
+  as_of_date: string;
+  initial_cash: number;
+  net_deposits: number;
+  total_capital_in: number;
+  cash_balance: number;
+  cash_negative: boolean;
+  market_value: number;
+  total_equity: number;
+  exposure_pct: number;
+  total_cost_basis: number;
+  unrealized_pnl: number;
+  unrealized_pnl_pct: number;
+  est_exit_fees: number;
+  unrealized_pnl_after_exit: number;
+  realized_pnl: number;
+  dividends_received: number;
+  dividends_gross: number;
+  est_annual_dividend: number;
+  total_fees_paid: number;
+  total_tax_paid: number;
+  net_pnl: number;
+  net_return_pct: number;
+  day_pnl: number;
+  day_pnl_pct: number;
+  open_positions_count: number;
+  open_winners_count: number;
+  open_losers_count: number;
+  trade_count: number;
+  peak_equity: number;
+  max_drawdown_pct: number;
+  max_drawdown_pkr: number;
+  kse100_return_pct: number | null;
+  alpha_vs_kse100_pct: number | null;
+}
+
+export interface SymbolPnlBreakdown {
+  symbol: string;
+  name: string;
+  sector_name: string;
+  is_open: boolean;
+  unrealized_pnl: number;
+  realized_pnl: number;
+  dividends_received: number;
+  fees_paid: number;
+  total_pnl: number;
+  cost_basis: number;
+}
+
+export interface PortfolioRiskMetrics {
+  closed_trade_count: number;
+  winning_trades: number;
+  losing_trades: number;
+  win_rate_pct: number | null;
+  avg_win_pkr: number | null;
+  avg_loss_pkr: number | null;
+  profit_factor: number | null;
+  largest_gain: SymbolPnlBreakdown | null;
+  largest_loss: SymbolPnlBreakdown | null;
+  peak_equity: number;
+  max_drawdown_pct: number;
+  max_drawdown_pkr: number;
+}
+
+export interface PortfolioListItem extends PortfolioMeta {
+  summary: PortfolioSummary;
+  risk_metrics: PortfolioRiskMetrics;
+}
+
+export interface PortfolioPosition {
+  symbol: string;
+  name: string;
+  sector_name: string;
+  quantity: number;
+  avg_cost: number;
+  cost_basis: number;
+  current_price: number | null;
+  price_date: string | null;
+  price_source: string;
+  prev_close: number | null;
+  day_change_pct: number | null;
+  market_value: number;
+  weight_pct: number;
+  unrealized_pnl: number;
+  unrealized_pnl_pct: number;
+  est_exit_fees: number;
+  net_unrealized_after_exit: number;
+  day_pnl: number;
+  realized_pnl: number;
+  dividends_received: number;
+  total_pnl: number;
+  fees_paid: number;
+  tax_paid: number;
+  dividend_yield: number | null;
+  est_annual_dividend: number;
+  pe_ratio: number | null;
+  first_buy_date: string | null;
+  holding_days: number | null;
+  is_loss: boolean;
+}
+
+export interface ClosedTradeItem {
+  trade_id: number;
+  symbol: string;
+  entry_date: string | null;
+  exit_date: string;
+  holding_days: number | null;
+  quantity: number;
+  entry_avg_cost: number;
+  exit_price: number;
+  cost_basis: number;
+  proceeds: number;
+  gross_pnl: number;
+  fees: number;
+  tax: number;
+  net_pnl: number;
+  return_pct: number;
+  win: boolean;
+  notes: string;
+}
+
+export interface TradeJournalItem {
+  id: number;
+  portfolio_id: number;
+  symbol: string | null;
+  instrument_name: string | null;
+  sector_name: string | null;
+  trade_type: TradeType;
+  trade_date: string;
+  quantity: number;
+  price: number;
+  gross_value: number;
+  fees: number;
+  tax: number;
+  cash_impact: number;
+  notes: string;
+  created_at?: string;
+}
+
+export interface EquityCurvePoint {
+  date: string;
+  equity: number;
+  cash: number;
+  holdings_value: number;
+  cost_basis: number;
+  capital_in: number;
+  net_pnl: number;
+  return_pct: number;
+  drawdown_pct: number;
+  kse100_return_pct: number | null;
+}
+
+export interface SectorAllocationItem {
+  sector: string;
+  market_value: number;
+  cost_basis: number;
+  weight_pct: number;
+  unrealized_pnl: number;
+  unrealized_pnl_pct: number;
+  positions_count: number;
+}
+
+export interface PortfoliosListResponse {
+  freshness: FreshnessInfo;
+  portfolios: PortfolioListItem[];
+}
+
+export interface PortfolioDetailResponse {
+  freshness: FreshnessInfo;
+  portfolio: PortfolioMeta;
+  summary: PortfolioSummary;
+  risk_metrics: PortfolioRiskMetrics;
+  positions: PortfolioPosition[];
+  closed_trades: ClosedTradeItem[];
+  trades: TradeJournalItem[];
+  equity_curve: EquityCurvePoint[];
+  sector_allocation: SectorAllocationItem[];
+  pnl_breakdown: SymbolPnlBreakdown[];
+  seeded_trades?: number;
+}
+
+export interface TradingQuoteResponse {
+  symbol: string;
+  name: string;
+  sector_name: string;
+  price: number;
+  price_date: string | null;
+  prev_close: number | null;
+  change_pct: number | null;
+  price_source: string;
+  dividend_yield: number | null;
+  pe_ratio: number | null;
+  market_cap: number | null;
+  latest_price_date: string | null;
+  snapshot_date: string | null;
+}
+
+export interface TradeWritePayload {
+  symbol?: string | null;
+  trade_type: TradeType;
+  trade_date: string;
+  quantity: number;
+  price: number;
+  fees?: number;
+  tax?: number;
+  notes?: string;
+}
+
+

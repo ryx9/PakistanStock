@@ -9,10 +9,14 @@ import type {
   MapResponse,
   OverviewResponse,
   PicksResponse,
+  PortfolioDetailResponse,
+  PortfoliosListResponse,
   ScreenerResponse,
   SectorDetailResponse,
   SectorsListResponse,
   StockDetailResponse,
+  TradeWritePayload,
+  TradingQuoteResponse,
 } from './types';
 
 function qs(params: Record<string, string | number | boolean | undefined | null>): string {
@@ -255,6 +259,81 @@ export const api = {
         min_market_cap: params.minMarketCap,
       })}`
     ),
+
+  portfolios: () => fetchJson<PortfoliosListResponse>('/api/portfolios'),
+
+  portfolioDetail: (portfolioId: number) =>
+    fetchJson<PortfolioDetailResponse>(`/api/portfolios/${portfolioId}`),
+
+  createPortfolio: (payload: {
+    name: string;
+    mode: 'paper' | 'live';
+    description?: string;
+    initial_cash: number;
+    default_fee_bps?: number;
+    default_div_wht_pct?: number;
+    seed_recommended?: boolean;
+  }) =>
+    fetchJson<PortfolioDetailResponse>('/api/portfolios', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+
+  updatePortfolio: (
+    portfolioId: number,
+    payload: {
+      name?: string;
+      description?: string;
+      initial_cash?: number;
+      default_fee_bps?: number;
+      default_div_wht_pct?: number;
+    }
+  ) =>
+    fetchJson<PortfolioDetailResponse>(`/api/portfolios/${portfolioId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+
+  deletePortfolio: (portfolioId: number) =>
+    fetchJson<{ deleted: boolean; portfolio_id: number }>(`/api/portfolios/${portfolioId}`, {
+      method: 'DELETE',
+    }),
+
+  createTrade: (portfolioId: number, payload: TradeWritePayload) =>
+    fetchJson<PortfolioDetailResponse>(`/api/portfolios/${portfolioId}/trades`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+
+  updateTrade: (portfolioId: number, tradeId: number, payload: TradeWritePayload) =>
+    fetchJson<PortfolioDetailResponse>(`/api/portfolios/${portfolioId}/trades/${tradeId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+
+  deleteTrade: (portfolioId: number, tradeId: number) =>
+    fetchJson<PortfolioDetailResponse>(`/api/portfolios/${portfolioId}/trades/${tradeId}`, {
+      method: 'DELETE',
+    }),
+
+  resetPortfolio: (portfolioId: number, payload: { reseed_recommended: boolean; initial_cash?: number }) =>
+    fetchJson<PortfolioDetailResponse>(`/api/portfolios/${portfolioId}/reset`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+
+  seedRecommendedPortfolio: (portfolioId: number) =>
+    fetchJson<PortfolioDetailResponse>(`/api/portfolios/${portfolioId}/seed-recommended`, {
+      method: 'POST',
+    }),
+
+  tradingQuote: (symbol: string) =>
+    fetchJson<TradingQuoteResponse>(`/api/trading/quote/${encodeURIComponent(symbol.trim().toUpperCase())}`),
 
   coverage: (params: { q?: string; onlyMissing?: boolean; onlyAnomalies?: boolean }) =>
     fetchJson<CoverageResponse>(

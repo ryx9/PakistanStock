@@ -135,18 +135,27 @@ function SpotlightCard({
                 {pick.conviction_score.toFixed(1)}
               </div>
             </div>
-            <button
-              type="button"
-              onClick={onToggleCompare}
-              className={`h-6 inline-flex items-center gap-1 rounded-md border px-2 text-[11px] font-medium transition cursor-pointer ${
-                inCompare
-                  ? 'border-[#48d5ad]/60 bg-[#48d5ad]/20 text-[#58dfb7]'
-                  : 'border-[rgba(165,195,205,0.18)] bg-[#0f1f2a] text-[#9cb1bb] hover:text-white'
-              }`}
-            >
-              {inCompare ? <Check className="w-3 h-3" /> : <Plus className="w-3 h-3" />}
-              Compare
-            </button>
+            <div className="flex items-center gap-1">
+              <Link
+                to={`/trading?symbol=${encodeURIComponent(pick.symbol)}&mode=paper`}
+                className="h-6 inline-flex items-center gap-1 rounded-md border border-sky-400/35 bg-sky-500/12 px-2 text-[11px] font-medium text-sky-200 hover:bg-sky-500/20 transition"
+                title={`Paper trade ${pick.symbol}`}
+              >
+                Trade
+              </Link>
+              <button
+                type="button"
+                onClick={onToggleCompare}
+                className={`h-6 inline-flex items-center gap-1 rounded-md border px-2 text-[11px] font-medium transition cursor-pointer ${
+                  inCompare
+                    ? 'border-[#48d5ad]/60 bg-[#48d5ad]/20 text-[#58dfb7]'
+                    : 'border-[rgba(165,195,205,0.18)] bg-[#0f1f2a] text-[#9cb1bb] hover:text-white'
+                }`}
+              >
+                {inCompare ? <Check className="w-3 h-3" /> : <Plus className="w-3 h-3" />}
+                Compare
+              </button>
+            </div>
           </div>
         </div>
 

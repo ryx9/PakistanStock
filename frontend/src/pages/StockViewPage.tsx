@@ -485,25 +485,33 @@ export function StockViewPage() {
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={() => toggleCompare('stock', data.symbol)}
-          className={`h-8 inline-flex items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition cursor-pointer ${
-            hasInCompare('stock', data.symbol)
-              ? 'border-[#48d5ad]/50 bg-[#48d5ad]/15 text-[#58dfb7]'
-              : 'border-[rgba(165,195,205,0.2)] bg-[#0d1922] text-[#e7f0f3] hover:border-[#48d5ad]/40'
-          }`}
-        >
-          {hasInCompare('stock', data.symbol) ? (
-            <>
-              <Check className="w-3.5 h-3.5" /> In Compare
-            </>
-          ) : (
-            <>
-              <Plus className="w-3.5 h-3.5" /> Add {data.symbol} to Compare
-            </>
-          )}
-        </button>
+        <div className="flex items-center gap-2">
+          <Link
+            to={`/trading?symbol=${encodeURIComponent(data.symbol)}&mode=paper`}
+            className="h-8 inline-flex items-center gap-1.5 rounded-lg border border-sky-400/35 bg-sky-500/12 px-3 text-xs font-medium text-sky-200 hover:bg-sky-500/20 transition"
+          >
+            <Plus className="w-3.5 h-3.5" /> Trade / Log {data.symbol}
+          </Link>
+          <button
+            type="button"
+            onClick={() => toggleCompare('stock', data.symbol)}
+            className={`h-8 inline-flex items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition cursor-pointer ${
+              hasInCompare('stock', data.symbol)
+                ? 'border-[#48d5ad]/50 bg-[#48d5ad]/15 text-[#58dfb7]'
+                : 'border-[rgba(165,195,205,0.2)] bg-[#0d1922] text-[#e7f0f3] hover:border-[#48d5ad]/40'
+            }`}
+          >
+            {hasInCompare('stock', data.symbol) ? (
+              <>
+                <Check className="w-3.5 h-3.5" /> In Compare
+              </>
+            ) : (
+              <>
+                <Plus className="w-3.5 h-3.5" /> Add {data.symbol} to Compare
+              </>
+            )}
+          </button>
+        </div>
       </div>
 
       {!data.has_history ? (

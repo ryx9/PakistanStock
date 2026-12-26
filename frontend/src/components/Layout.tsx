@@ -14,6 +14,7 @@ import {
   Sparkles,
   Trash2,
   TrendingUp,
+  Wallet,
   X,
 } from 'lucide-react';
 import { useAppState } from '../state/AppStateContext';
@@ -24,6 +25,7 @@ import { CommandPalette } from './CommandPalette';
 const NAV_ITEMS = [
   { to: '/', label: 'Overview', icon: Activity, end: true },
   { to: '/picks', label: 'Top Picks', icon: Award },
+  { to: '/trading', label: 'Paper & Trades', icon: Wallet },
   { to: '/map', label: 'Market Map', icon: Grid2x2 },
   { to: '/sectors', label: 'Sectors', icon: Layers },
   { to: '/stocks/OGDC', matchPrefix: '/stocks', label: 'Stock View', icon: TrendingUp },

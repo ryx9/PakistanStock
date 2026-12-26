@@ -9,6 +9,7 @@ import { PicksPage } from './pages/PicksPage';
 import { ScreenerPage } from './pages/ScreenerPage';
 import { SectorsPage } from './pages/SectorsPage';
 import { StockViewPage } from './pages/StockViewPage';
+import { TradingPage } from './pages/TradingPage';
 import { AppStateProvider } from './state/AppStateContext';
 
 const queryClient = new QueryClient({
@@ -33,6 +34,7 @@ export function App() {
             <Routes>
               <Route path="/" element={<MarketOverviewPage />} />
               <Route path="/picks" element={<PicksPage />} />
+              <Route path="/trading" element={<TradingPage />} />
               <Route path="/map" element={<MarketMapPage />} />
               <Route path="/sectors" element={<SectorsPage />} />
               <Route path="/sectors/:sector" element={<SectorsPage />} />
