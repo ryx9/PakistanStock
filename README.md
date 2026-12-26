@@ -1,10 +1,71 @@
 # Pakistan Stock Exchange Market Explorer
 
-A local-first **React + TypeScript + FastAPI** application for PSX market data collection, persistence, screening, analysis, comparison, and interactive financial visualization. It provides **Market Overview**, **Market Map**, **Sectors**, **Stock View**, **Compare**, **Screener**, and **Data & Coverage** workspaces, with a `⌘K` / `/` command palette, persistent Compare tray drawer, Apache ECharts financial charts, and instant client-side table search/filtering/CSV export. For a plain-language explanation of what the workspaces show, see the [user guide](docs/README.md).
+A local-first **React + TypeScript + FastAPI** application for Pakistan Stock Exchange (PSX) market data collection, persistence, multi-factor stock ranking, paper trading, real-trade tracking, screening, comparison, and interactive financial visualization.
 
-## Setup
+All data stays locally in SQLite (`data/market.sqlite3` in WAL mode). For a plain-language walkthrough of the original market workspaces, see the [user guide](docs/README.md).
 
-Requires Python 3.11+, [uv](https://docs.astral.sh/uv/), and Node.js 20+ (only to build or develop the frontend bundle).
+---
+
+## What You Can Do Right Now
+
+### Workspaces (React SPA)
+
+| Route | Workspace | Capabilities |
+| :--- | :--- | :--- |
+| `/` | **Overview** | Benchmark indices (`KSE100`, `ALLSHR`, etc.), breadth filters, cap-weighted vs. median returns, sector heat/metric breakdowns, and daily movers. |
+| `/picks` | **Top Picks** | **100% deterministic (no-AI)** multi-factor investment ranking across 5 strategies (`overall`, `compounders`, `income_value`, `momentum`, `bluechip`), scoring clean equities on 5 pillars (`momentum`, `risk_adjusted`, `value_income`, `liquidity_scale`, `trend`), with Shariah, KSE-100, sector, RSI, and market-cap filters, screening funnel counts, sector leaders, per-pick thesis/reasons/cautions, and one-click **Trade** / **Compare** buttons. |
+| `/trading` | **Paper & Trades** | Complete **paper trading** simulation and separate **actual (live) trade tracker** with weighted-average-cost (WAC) accounting across `BUY`, `SELL`, `DIVIDEND`, `DEPOSIT`, and `WITHDRAW`. Shows net/unrealized/realized/today's P&L, after-exit-fee P&L, dividends (gross & net of WHT), fees/tax drag, win rate, avg win/loss, profit factor, largest gain & loss, unitized NAV equity curve vs. `KSE100`, underwater drawdown, diverging winners/losers chart, sector allocation donut, closed-trade loss ledger, editable trade journal, multiple named books, CSV export, live ticker quote lookup, and paper reset/re-seed. |
+| `/map` | **Market Map** | Interactive treemap sized/colored by market cap, volume percentile, return magnitude, or equal weight across universes and date ranges. |
+| `/sectors`, `/sectors/:sector` | **Sectors** | Sector performance comparison, synthetic equal- and cap-weighted sector indices, benchmark comparisons, and intra-sector correlation matrices. |
+| `/stocks/:symbol` | **Stock View** | Candlestick/line charts with SMA-20/50/200, EMA-20, Bollinger Bands, volume/20d avg, RSI-14, MACD, Stochastic, ATR-14, realized volatility, drawdown, seasonality heatmap, anomaly bar markers, 52-week range, quick **Trade / Log** and **Compare** actions, and optional AI commentary. |
+| `/compare` | **Compare** | Side-by-side multi-stock and multi-sector comparison accumulated via the persistent Compare tray drawer. |
+| `/screener` | **Screener** | Filterable, sortable table across price, market cap, volume, P/E, dividend yield, period return, sector, active-today status, and 52-week ranges, with instant CSV export. |
+| `/coverage` | **Data & Coverage** | Sync worker status, run history, per-symbol first/last dates, session counts, anomaly flags, missing histories, latest fetch failures, and debt-market snapshot tables. |
+
+### Global Features
+- **`⌘K` / `/` Command Palette**: jump straight to any ticker or sector.
+- **Global Range Controls**: `1D`, `5D`, `1M`, `3M`, `6M`, `YTD`, `1Y`, `3Y`, `5Y`, `Max`, and `Custom` dates, with optional **Sync ranges** across workspaces.
+- **Persistent Compare Tray Drawer**: collect stocks and sectors from any workspace (persisted in URL and `localStorage`).
+- **On-Demand Snapshot Refresh**: top-bar **Refresh** queues a fresh PSX screener snapshot through the sync worker if running, or fetches directly if stopped.
+- **Optional Multi-Scope AI Analyst Drawer**: explicitly triggered Q&A (`market`, `sector`, `stock`, or `compare`) powered by Groq — never runs automatically.
+- **Exports**: client-side CSV export on tables/ledgers and high-DPI PNG export on every Apache ECharts chart.
+
+---
+
+### Deterministic Ranking Details (`/picks`)
+
+Implemented in `pakistan_stock/rankings.py` with no LLM calls:
+
+- **Strategies**:
+  - **Best Overall Conviction (`overall`)** — balanced across all 5 pillars (25% momentum, 22% risk-adjusted, 23% value/income, 15% liquidity/scale, 15% trend).
+  - **Risk-Adjusted Compounders (`compounders`)** — favors smooth returns and shallow 1Y drawdowns (35% risk-adjusted).
+  - **Dividend & Value Fortress (`income_value`)** — low-P/E cash generators with trend/risk floors (45% value/income).
+  - **Momentum & Alpha Leaders (`momentum`)** — strongest 1M–1Y `KSE100` outperformers near 52W highs (42% momentum, 20% trend).
+  - **KSE-100 Core Blue-Chips (`bluechip`)** — restricts to `KSE100` benchmark constituents.
+- **Filters & Trap Exclusion**: drops non-equity issues (debt/ETF/GEM/rights/preference), Non-Compliant (`NC`) counters, sub-PKR 5 penny stocks, illiquid names (`< 10k` avg volume or `< PKR 250k` daily turnover on full boards), insufficient history, and unadjusted corporate-action outliers (`> 40%` single-day jumps).
+
+---
+
+### Paper Trading & Live Trade Tracker (`/trading`)
+
+Implemented in `pakistan_stock/trading.py` and persisted in `portfolios` and `trades` SQLite tables:
+
+- **Default Books** (created automatically on startup for `data/market.sqlite3`):
+  - **`Paper — 4 Lac Core`** (`paper`, `PKR 400,000` initial cash) — pre-seeded with the 4-stock Dec 22 core (`POL`, `MEBL`, `FFC`, `ILP`) including `0.15%` entry brokerage/CDC levies.
+  - **`Actual Trades`** (`live`, starts empty) — tracks your real PSX executions separately from paper trades.
+- **Accounting & Loss Visibility**:
+  - Weighted-average cost basis (buy fees and taxes capitalized into average cost).
+  - Live reconciliation to the latest PSX snapshot or EOD close (without stamping weekend/holiday snapshot dates onto unchanged Friday closes).
+  - Rejects selling more shares than held, deleting a `BUY` that breaks a later `SELL`, and overspending cash in **paper** mode. **Live** mode lets you log fills before deposits and flags negative cash until funded.
+  - Tracks **estimated exit fees**, **net P&L after exit fees**, **dividend WHT**, **underwater drawdown % & PKR**, **unitized NAV return %** (immune to deposit/withdrawal spikes), and **alpha vs. `KSE100`**.
+  - Supports creating multiple custom paper/live books, editing default fee (`bps`) and dividend WHT (`%`), resetting paper books (empty or re-seeded), and exporting positions, closed trades, or journals to CSV.
+  - Deep-link support: `/trading?symbol=POL&mode=paper` opens the trade ticket pre-filled with the ticker and latest quote.
+
+---
+
+## Setup & Running Locally
+
+Requires **Python 3.11+**, [uv](https://docs.astral.sh/uv/), and **Node.js 20+** (to build or develop the frontend).
 
 ```bash
 uv sync
@@ -17,84 +78,114 @@ cd frontend && npm install && npm run build && cd ..
 uv run uvicorn pakistan_stock.api:app --host 127.0.0.1 --port 8000
 ```
 
-Then open **http://127.0.0.1:8000** in your browser.
+Open **http://127.0.0.1:8000** in your browser (or directly `/picks` and `/trading`).
 
-For frontend hot-reload development, run FastAPI on port `8000` and Vite on port `5173`:
+### Development Mode (Hot Reload)
 
 ```bash
-# Terminal 1
+# Terminal 1 — FastAPI API
 uv run uvicorn pakistan_stock.api:app --reload --port 8000
 
-# Terminal 2
+# Terminal 2 — Vite dev server
 cd frontend && npm run dev
 ```
 
-*(The legacy Streamlit entrypoint `uv run streamlit run app.py` remains available in the repo if needed.)*
+*(The legacy Streamlit entrypoint `uv run streamlit run app.py` remains in the repository.)*
 
-On demand (via the **Refresh** button in the top bar), the app requests a fresh PSX screener snapshot. If the backfill worker is running, the request is queued for it and processed with its normal request spacing; the web UI polls until the updated snapshot is saved. If the worker is stopped, the API fetches the snapshot directly. The worker continues its rate-limited daily history backfill independently.
+---
 
-The data adapter uses [`psxdata`](https://github.com/psxdata/psxdata), which reads the PSX public Data Portal and provides its symbol directory, available historical OHLCV rows, and current screener snapshot. Its source revision is pinned in `pyproject.toml` because the upstream's current 1.5.0 release is not published on PyPI. The provider has internal caching, retries, rate limiting, and OHLC validation.
+## Background Sync & Snapshot Worker
 
-Start the persistent worker below to save the directory, retrieve current screener and debt-market tables, and backfill every non-debt instrument's available daily price history. The **Data & Coverage** report displays run progress, per-symbol gaps, and fetch failures. Debt listings have a current-instrument snapshot but are not treated as missing equity price histories. The quote snapshot contains rows the PSX screener makes available at retrieval time, not necessarily every listed instrument or an exchange-timestamped tick feed.
-
-**Completeness boundary:** this uses PSX's public web data, not a licensed service-level-guaranteed feed. No free public endpoint can guarantee that PSX publishes every historical record, every listing has history, or every live quote is present. If your non-negotiable means guaranteed completeness/availability, that requires a direct PSX licensed feed or another contracted provider. This application exposes gaps and does not claim a guarantee it cannot verify. PSX/`psxdata` currently provides daily history and current snapshots, not a historical intraday archive.
-
-The SQLite database defaults to `data/market.sqlite3`; the `psxdata` cache is kept beside it under `data/psxdata-cache`. Set `PSX_DB_PATH` to use another local path. Data stays on your machine.
-
-## Keep the backfill and refresh worker running
+The worker populates the instrument directory, saves debt-market tables, ingests benchmark indices (`index_prices`), backfills daily equity OHLCV history, and refreshes the PSX screener snapshot every 15 minutes (revisiting full history every 24 hours).
 
 ```bash
 mkdir -p data
 uv run python -m pakistan_stock.sync_daemon >> data/psx-sync.log 2>&1
 ```
 
-The worker backfills every non-debt directory symbol on startup, saves the current debt-market tables, enforces at least one second between history requests (the upstream client also has its own rate limiter and retry/backoff), refreshes the PSX screener snapshot every 15 minutes, and revisits full daily history every 24 hours. A PSX 429 stops the current history cycle and waits five minutes before retrying; five consecutive history errors also trigger a cooldown. Each symbol is saved as it completes. Use `--once` to run a single backfill and exit. The running process ID is written to `data/psx-sync.pid`; the command above records logs in `data/psx-sync.log`. Stop it by sending SIGTERM to that PID, or use Ctrl+C when running in a foreground terminal.
+- Use `--once` to run a single backfill cycle and exit.
+- Enforces at least 1 second between history requests (in addition to `psxdata`'s internal limiter/retries); a PSX `429` or 5 consecutive history errors triggers a 5-minute cooldown.
+- Uses a SQLite-local lock so overlapping workers cannot run. The active PID is stored in `data/psx-sync.pid`; stop with `SIGTERM` or `Ctrl+C`.
 
-Do not run multiple workers: the SQLite-local lock prevents overlapping syncs. Snapshot refresh requests are passed to the existing worker through a local request file and share its one-second minimum request spacing.
+### Optional systemd User Service (Linux)
 
-## Optional Groq analysis
+A unit file is included at `deploy/psx-sync.service`:
 
-The dashboard never calls an LLM automatically. To enable the analysis button, put your own Groq API credentials in the ignored `.env` file:
-
-```dotenv
-GROQ_KEY_1=your_key
-GROQ_KEY_2=optional_fallback
-GROQ_KEY_3=optional_fallback
+```bash
+mkdir -p ~/.config/systemd/user
+cp deploy/psx-sync.service ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now psx-sync.service
 ```
 
-Keys are tried in a rotated order and only retried for rate limiting, server, or connection failures. They are not written to SQLite or application logs. **Credentials pasted into chat or other shared systems should be revoked and replaced before use.** The LLM only receives the explicit question and a compact summary of selected instruments' latest technical indicators, not the local database.
+Check status or stop it with `systemctl --user status psx-sync.service` / `systemctl --user stop psx-sync.service`. *(Update paths in the unit file if the repo is cloned outside `/home/rixx/Projects/Personal/PakistanStock`.)*
+
+---
+
+## Configuration & Environment Variables
+
+Put overrides in `.env` (git-ignored):
+
+| Variable | Default | Purpose |
+| :--- | :--- | :--- |
+| `PSX_DB_PATH` | `data/market.sqlite3` | Path to the local SQLite database (`psxdata` cache sits beside it under `data/psxdata-cache`). |
+| `GROQ_KEY_1` .. `GROQ_KEY_10` | *(unset)* | Optional Groq API keys for the AI Analyst (rotated with failover on rate-limit/server/connection errors). |
+| `GROQ_API_KEY` | *(unset)* | Optional single-key fallback if numbered `GROQ_KEY_*` vars are not set. |
+| `GROQ_MODEL` | `openai/gpt-oss-20b` | Optional model override (fallback preference: `qwen/qwen3.8-27b`). |
+
+**AI privacy note:** The app never calls an LLM automatically. Only an explicit message in Stock View or the AI Analyst drawer sends a compact, token-budgeted context summary and your question to Groq. API keys are never written to SQLite or logs.
+
+---
+
+## REST API Reference
+
+All endpoints are served by `pakistan_stock/api.py` (interactive OpenAPI docs at `http://127.0.0.1:8000/docs`):
+
+- **Health, Catalog & Refresh**: `GET /api/health`, `GET /api/catalog`, `POST /api/snapshot/refresh`, `GET /api/snapshot/refresh-status`
+- **Market Analytics**: `GET /api/overview`, `GET /api/map`, `GET /api/sectors`, `GET /api/sectors/{sector_name}`, `GET /api/stocks/{symbol}`, `GET /api/compare`, `GET /api/screener`, `GET /api/coverage`
+- **Deterministic Picks**: `GET /api/picks` (`strategy`, `sector`, `shariah_only`, `kse100_only`, `exclude_overbought`, `min_market_cap`)
+- **Paper & Live Trading**:
+  - `GET /api/trading/quote/{symbol}`
+  - `GET /api/portfolios`, `POST /api/portfolios`, `GET /api/portfolios/{portfolio_id}`, `PATCH /api/portfolios/{portfolio_id}`, `DELETE /api/portfolios/{portfolio_id}`
+  - `POST /api/portfolios/{portfolio_id}/trades`, `PUT /api/portfolios/{portfolio_id}/trades/{trade_id}`, `DELETE /api/portfolios/{portfolio_id}/trades/{trade_id}`
+  - `POST /api/portfolios/{portfolio_id}/reset`, `POST /api/portfolios/{portfolio_id}/seed-recommended`
+- **Optional AI Analyst**: `GET /api/ai/status`, `POST /api/ai/analyze`, `POST /api/stocks/{symbol}/analyze`
+
+---
 
 ## Architecture
 
-- `frontend/` implements the React 19 + TypeScript + Vite + Tailwind CSS + Apache ECharts interface, client-side routing, `⌘K` command palette, interactive sortable/filterable tables, CSV/PNG exports, and persistent Compare tray drawer.
-- `pakistan_stock/api.py` provides the FastAPI JSON API and serves the built `frontend/dist/` bundle.
-- `pakistan_stock/market_data.py` adapts the upstream `psxdata` client and validates symbol, history, quote, screener, and debt-market responses.
-- `pakistan_stock/database.py` owns the SQLite schema, persistence, search, data loading, and sync-coverage queries.
-- `pakistan_stock/analysis.py` calculates daily-price indicators and descriptive summaries.
-- `pakistan_stock/reports.py` calculates historical breadth, synthetic weighted indices, and return correlations.
-- `pakistan_stock/sync_daemon.py` runs the rate-limited persistent backfill and snapshot-refresh worker.
-- `pakistan_stock/llm.py` provides optional Groq commentary with environment-key rotation and failover.
-- `app.py` holds the legacy Streamlit interface.
-- `tests/` contains API, database, worker, indicator, and report tests.
+- `frontend/` — React 19, TypeScript, Vite, Tailwind CSS, TanStack Query, React Router, and Apache ECharts SPA (`Overview`, `Top Picks`, `Paper & Trades`, `Market Map`, `Sectors`, `Stock View`, `Compare`, `Screener`, `Data & Coverage`).
+- `pakistan_stock/api.py` — FastAPI JSON API, resilient quote/history reconciliation, snapshot refresh coordination, and static serving for `frontend/dist/`.
+- `pakistan_stock/database.py` — SQLite WAL-mode schema (`instruments`, `prices`, `index_prices`, `quote_snapshots`, `market_snapshot_rows`, `debt_market_rows`, `sync_runs`, `sync_failures`, `portfolios`, `trades`), search, loading, and CRUD helpers.
+- `pakistan_stock/rankings.py` — deterministic multi-factor scoring and trap-filtering engine for `/picks`.
+- `pakistan_stock/trading.py` — WAC paper/live portfolio accounting, trade validation, equity curve, drawdown, closed-trade stats, and quote lookup for `/trading`.
+- `pakistan_stock/market_data.py` — adapter around pinned [`psxdata`](https://github.com/psxdata/psxdata) for the PSX public Data Portal directory, daily OHLCV history, indices, screener snapshots, and debt-market tables.
+- `pakistan_stock/analysis.py` — technical indicators (SMA-20/50/200, EMA-20, Bollinger Bands, RSI-14, MACD, Stochastic, ATR-14, realized volatility, drawdown).
+- `pakistan_stock/reports.py` — historical breadth, synthetic equal/cap-weighted indices, and return correlation matrices.
+- `pakistan_stock/sync_daemon.py` — persistent rate-limited backfill and snapshot-refresh daemon.
+- `pakistan_stock/llm.py` — optional Groq client with key rotation, model fallback, and prompt token-budget caps.
+- `deploy/psx-sync.service` — sample systemd user unit for the sync worker.
+- `app.py` — legacy Streamlit interface.
+- `tests/` — pytest suite covering API endpoints, rankings, paper/live trading accounting, database, worker, indicators, and reports.
 
-The API and worker share a SQLite database. Historical ranges and other calculations are loaded from locally stored daily bars when requested. Table CSV export and ECharts PNG export are provided across all workspaces.
+---
 
-Selected route, range, custom dates, stock/sector, chart type, and Compare tray state are synchronized in the URL and `localStorage`. The persistent Compare tray accumulates stocks and sectors across workspaces.
+## Data Source & Completeness Caveats
 
-### Analysis methods
+- Data comes from PSX's public web portal via [`psxdata`](https://github.com/psxdata/psxdata) (pinned by commit in `pyproject.toml`), not a licensed SLA-backed exchange feed.
+- Historical coverage is daily OHLCV plus current screener/debt snapshots — not a historical intraday tick archive or a guaranteed corporate-action/dividend event calendar.
+- Stale history bars are reconciled against the latest live snapshot where needed, corporate-action jumps (`> 40%` single-day moves) are flagged/filtered in rankings, and anomaly flags from the source are preserved rather than silently deleted.
+- Always inspect **Data & Coverage** (`/coverage`) before relying on any historical screen or ranking. Rankings and simulated portfolios are quantitative research tools, not licensed financial advice.
 
-The analysis layer includes 20/50/200-session simple moving averages, EMA-20, Bollinger Bands, RSI-14, MACD, Stochastic, ATR-14, realized volatility, and drawdown. Historical returns use the first and last saved closes within the requested date bounds. The market/sector series are calculated from available constituent returns; market-cap weighting uses the latest snapshot. These are synthetic references, not official PSX indices. Details of the visible reports and controls are in the [user guide](docs/README.md).
+---
 
-## Data source and coverage
+## Verification & Checks
 
-- [psxdata](https://github.com/psxdata/psxdata): PSX public portal symbol directory, all available daily OHLCV history, screener and sector data. The current directory and snapshot sizes are discovered at runtime, not hard-coded.
-- The coverage table shows per-symbol first/last dates and session counts. The latest sync report lists every symbol that failed or returned no history.
-- PSX data-quality anomaly flags are retained on each daily bar and counted per instrument; records are not silently discarded when the source flags an OHLC/date anomaly.
-- The public source can change or be unavailable. Run a full sync and inspect its coverage/failure report before relying on any analysis. A clean fetch run is not proof that the upstream itself contains a complete archive.
-- No historical intraday archive, dependable industry hierarchy, official historical index series, or reliable earnings/dividend event calendar is available through the current public adapter. Missing information is not fabricated.
-- The database and upstream cache are local. AI commentary is never automatic; only an explicit Stock View request sends a compact price/indicator summary and the user's question to Groq.
+```bash
+# Backend unit & API tests
+uv run pytest -v
 
-## Documentation and checks
-
-- [User guide](docs/README.md): non-technical explanation of each workspace, buttons, charts, table controls, available reports, and data caveats.
-- Tests: `uv run pytest`
+# Frontend TypeScript check + production build
+npm --prefix frontend run build
+```
