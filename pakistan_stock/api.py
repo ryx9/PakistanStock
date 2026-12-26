@@ -20,6 +20,9 @@ from pydantic import BaseModel, Field
 from pakistan_stock.analysis import add_indicators, sanitize_ohlc, summarize
 from pakistan_stock.database import (
     DEFAULT_DB_PATH,
+    create_portfolio,
+    delete_portfolio,
+    get_portfolio,
     initialize,
     load_coverage,
     load_index_prices,
@@ -35,6 +38,7 @@ from pakistan_stock.database import (
     load_symbol_range_performance,
     save_market_snapshot,
     search_instruments,
+    update_portfolio,
 )
 from pakistan_stock.llm import DEFAULT_SYSTEM_PROMPT, GroqAnalyzer
 from pakistan_stock.market_data import PSXDataProvider
@@ -43,6 +47,17 @@ from pakistan_stock.reports import build_weighted_index, correlation_matrix
 from pakistan_stock.sync_daemon import (
     acquire_sync_lock,
     request_market_snapshot_refresh,
+)
+from pakistan_stock.trading import (
+    ensure_default_portfolios,
+    get_portfolio_detail,
+    get_symbol_quote,
+    list_portfolios_summary,
+    reset_paper_portfolio,
+    seed_recommended_paper_trades,
+    validate_and_create_trade,
+    validate_and_delete_trade,
+    validate_and_update_trade,
 )
 
 RANGE_OPTIONS = ["1D", "5D", "1M", "3M", "6M", "YTD", "1Y", "3Y", "5Y", "Max", "Custom"]
@@ -502,7 +517,9 @@ def _attach_names(frame: pd.DataFrame, coverage: pd.DataFrame) -> pd.DataFrame:
 
 @asynccontextmanager
 async def _lifespan(_: FastAPI):
-    initialize(_db_path())
+    db = _db_path()
+    initialize(db)
+    ensure_default_portfolios(db, seed_recommended=(db.resolve() == DEFAULT_DB_PATH.resolve()))
     yield
 
 
@@ -537,6 +554,40 @@ class AiAnalyzeRequest(BaseModel):
     end: str | None = None
     model: str | None = None
     messages: list[AiChatMessage] = Field(default_factory=list)
+
+
+class PortfolioCreateRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=120)
+    mode: Literal["paper", "live"] = "paper"
+    description: str = Field(default="", max_length=500)
+    initial_cash: float = Field(default=0.0, ge=0.0)
+    default_fee_bps: float = Field(default=15.0, ge=0.0, le=500.0)
+    default_div_wht_pct: float = Field(default=15.0, ge=0.0, le=50.0)
+    seed_recommended: bool = False
+
+
+class PortfolioUpdateRequest(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    description: str | None = Field(default=None, max_length=500)
+    initial_cash: float | None = Field(default=None, ge=0.0)
+    default_fee_bps: float | None = Field(default=None, ge=0.0, le=500.0)
+    default_div_wht_pct: float | None = Field(default=None, ge=0.0, le=50.0)
+
+
+class TradeWriteRequest(BaseModel):
+    symbol: str | None = None
+    trade_type: Literal["BUY", "SELL", "DIVIDEND", "DEPOSIT", "WITHDRAW"]
+    trade_date: str
+    quantity: float = Field(default=0.0, ge=0.0)
+    price: float = Field(default=0.0, ge=0.0)
+    fees: float = Field(default=0.0, ge=0.0)
+    tax: float = Field(default=0.0, ge=0.0)
+    notes: str = Field(default="", max_length=1000)
+
+
+class PortfolioResetRequest(BaseModel):
+    reseed_recommended: bool = True
+    initial_cash: float | None = Field(default=None, ge=0.0)
 
 
 @app.get("/api/health")
@@ -2217,6 +2268,200 @@ def get_investment_picks(
         _PICKS_CACHE.clear()
     _PICKS_CACHE[cache_key] = (now, payload)
     return payload
+
+
+@app.get("/api/trading/quote/{symbol}")
+def api_trading_quote(symbol: str) -> dict[str, Any]:
+    db = _db_path()
+    try:
+        return get_symbol_quote(symbol, db_path=db)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.get("/api/portfolios")
+def api_list_portfolios() -> dict[str, Any]:
+    db = _db_path()
+    ensure_default_portfolios(db, seed_recommended=(db.resolve() == DEFAULT_DB_PATH.resolve()))
+    market = load_latest_market_snapshot(db)
+    return {
+        "freshness": _freshness_info(market),
+        "portfolios": list_portfolios_summary(db),
+    }
+
+
+@app.post("/api/portfolios", status_code=201)
+def api_create_portfolio(payload: PortfolioCreateRequest) -> dict[str, Any]:
+    db = _db_path()
+    initialize(db)
+    try:
+        created = create_portfolio(
+            name=payload.name,
+            mode=payload.mode,
+            description=payload.description,
+            initial_cash=payload.initial_cash,
+            default_fee_bps=payload.default_fee_bps,
+            default_div_wht_pct=payload.default_div_wht_pct,
+            db_path=db,
+        )
+        if payload.seed_recommended and payload.mode == "paper":
+            seed_recommended_paper_trades(int(created["id"]), db_path=db)
+    except Exception as exc:
+        msg = str(exc)
+        if "UNIQUE constraint failed" in msg:
+            raise HTTPException(status_code=409, detail="A portfolio with that name already exists.") from exc
+        raise HTTPException(status_code=400, detail=msg) from exc
+    detail = get_portfolio_detail(int(created["id"]), db_path=db)
+    market = load_latest_market_snapshot(db)
+    return {"freshness": _freshness_info(market), **(detail or {})}
+
+
+@app.get("/api/portfolios/{portfolio_id}")
+def api_get_portfolio(portfolio_id: int) -> dict[str, Any]:
+    db = _db_path()
+    initialize(db)
+    detail = get_portfolio_detail(portfolio_id, db_path=db)
+    if detail is None:
+        raise HTTPException(status_code=404, detail=f"Portfolio #{portfolio_id} not found.")
+    market = load_latest_market_snapshot(db)
+    return {"freshness": _freshness_info(market), **detail}
+
+
+@app.patch("/api/portfolios/{portfolio_id}")
+def api_update_portfolio(portfolio_id: int, payload: PortfolioUpdateRequest) -> dict[str, Any]:
+    db = _db_path()
+    existing = get_portfolio(portfolio_id, db_path=db)
+    if existing is None:
+        raise HTTPException(status_code=404, detail=f"Portfolio #{portfolio_id} not found.")
+    try:
+        update_portfolio(
+            portfolio_id,
+            name=payload.name,
+            description=payload.description,
+            initial_cash=payload.initial_cash,
+            default_fee_bps=payload.default_fee_bps,
+            default_div_wht_pct=payload.default_div_wht_pct,
+            db_path=db,
+        )
+    except Exception as exc:
+        msg = str(exc)
+        if "UNIQUE constraint failed" in msg:
+            raise HTTPException(status_code=409, detail="A portfolio with that name already exists.") from exc
+        raise HTTPException(status_code=400, detail=msg) from exc
+    detail = get_portfolio_detail(portfolio_id, db_path=db)
+    market = load_latest_market_snapshot(db)
+    return {"freshness": _freshness_info(market), **(detail or {})}
+
+
+@app.delete("/api/portfolios/{portfolio_id}")
+def api_delete_portfolio(portfolio_id: int) -> dict[str, Any]:
+    db = _db_path()
+    if not delete_portfolio(portfolio_id, db_path=db):
+        raise HTTPException(status_code=404, detail=f"Portfolio #{portfolio_id} not found.")
+    return {"deleted": True, "portfolio_id": portfolio_id}
+
+
+@app.post("/api/portfolios/{portfolio_id}/trades", status_code=201)
+def api_create_trade(portfolio_id: int, payload: TradeWriteRequest) -> dict[str, Any]:
+    db = _db_path()
+    try:
+        trade = validate_and_create_trade(
+            portfolio_id,
+            symbol=payload.symbol,
+            trade_type=payload.trade_type,
+            trade_date=payload.trade_date,
+            quantity=payload.quantity,
+            price=payload.price,
+            fees=payload.fees,
+            tax=payload.tax,
+            notes=payload.notes,
+            db_path=db,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    detail = get_portfolio_detail(portfolio_id, db_path=db)
+    market = load_latest_market_snapshot(db)
+    return {"trade": trade, "freshness": _freshness_info(market), **(detail or {})}
+
+
+@app.put("/api/portfolios/{portfolio_id}/trades/{trade_id}")
+def api_update_trade(
+    portfolio_id: int, trade_id: int, payload: TradeWriteRequest
+) -> dict[str, Any]:
+    db = _db_path()
+    try:
+        trade = validate_and_update_trade(
+            portfolio_id,
+            trade_id,
+            symbol=payload.symbol,
+            trade_type=payload.trade_type,
+            trade_date=payload.trade_date,
+            quantity=payload.quantity,
+            price=payload.price,
+            fees=payload.fees,
+            tax=payload.tax,
+            notes=payload.notes,
+            db_path=db,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    detail = get_portfolio_detail(portfolio_id, db_path=db)
+    market = load_latest_market_snapshot(db)
+    return {"trade": trade, "freshness": _freshness_info(market), **(detail or {})}
+
+
+@app.delete("/api/portfolios/{portfolio_id}/trades/{trade_id}")
+def api_delete_trade(portfolio_id: int, trade_id: int) -> dict[str, Any]:
+    db = _db_path()
+    try:
+        validate_and_delete_trade(portfolio_id, trade_id, db_path=db)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    detail = get_portfolio_detail(portfolio_id, db_path=db)
+    market = load_latest_market_snapshot(db)
+    return {"freshness": _freshness_info(market), **(detail or {})}
+
+
+@app.post("/api/portfolios/{portfolio_id}/reset")
+def api_reset_portfolio(
+    portfolio_id: int, payload: PortfolioResetRequest
+) -> dict[str, Any]:
+    db = _db_path()
+    try:
+        detail = reset_paper_portfolio(
+            portfolio_id,
+            reseed_recommended=payload.reseed_recommended,
+            initial_cash=payload.initial_cash,
+            db_path=db,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    market = load_latest_market_snapshot(db)
+    return {"freshness": _freshness_info(market), **detail}
+
+
+@app.post("/api/portfolios/{portfolio_id}/seed-recommended")
+def api_seed_recommended(portfolio_id: int) -> dict[str, Any]:
+    db = _db_path()
+    try:
+        count = seed_recommended_paper_trades(portfolio_id, db_path=db)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    detail = get_portfolio_detail(portfolio_id, db_path=db)
+    if detail is None:
+        raise HTTPException(status_code=404, detail=f"Portfolio #{portfolio_id} not found.")
+    market = load_latest_market_snapshot(db)
+    return {"seeded_trades": count, "freshness": _freshness_info(market), **detail}
 
 
 @app.get("/api/coverage")
