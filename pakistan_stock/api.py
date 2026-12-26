@@ -24,6 +24,7 @@ from pakistan_stock.backup import (
     create_encrypted_backup,
     list_backups,
 )
+from pakistan_stock.backtest import run_all_strategy_backtests, run_strategy_backtest
 from pakistan_stock.corporate_actions import (
     apply_corporate_action_to_portfolio,
     create_corporate_action,
@@ -34,6 +35,17 @@ from pakistan_stock.corporate_actions import (
     list_corporate_actions,
     undo_corporate_action_application,
     update_corporate_action_status,
+)
+from pakistan_stock.fundamentals import (
+    compute_fundamental_metrics,
+    import_fundamentals_csv,
+    list_financial_statements,
+    save_financial_statement,
+)
+from pakistan_stock.red_flags import (
+    evaluate_red_flags,
+    list_red_flag_rules,
+    update_red_flag_rule,
 )
 from pakistan_stock.reconciliation import (
     ensure_reconciliation_tables,
@@ -2725,6 +2737,140 @@ def api_reconcile_portfolio(
         )
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+class FundamentalStatementRequest(BaseModel):
+    symbol: str
+    period: str
+    period_type: Literal["annual", "quarterly"] = "annual"
+    period_end_date: str
+    published_date: str
+    sales: float | None = None
+    gross_profit: float | None = None
+    net_profit: float | None = None
+    eps: float | None = None
+    operating_cash_flow: float | None = None
+    total_debt: float | None = None
+    cash: float | None = None
+    receivables: float | None = None
+    equity: float | None = None
+    total_assets: float | None = None
+    deposits: float | None = None
+    shares_outstanding: float | None = None
+    dividend_per_share: float | None = None
+    is_financial_firm: bool | None = None
+    source: str = "manual"
+    source_url: str = ""
+    notes: str = ""
+
+
+class FundamentalsCsvRequest(BaseModel):
+    csv_text: str
+    source: str = "csv_import"
+    source_url: str = ""
+
+
+class RedFlagUpdateRequest(BaseModel):
+    threshold: float | None = None
+    action: Literal["warn", "exclude", "off"] | None = None
+
+
+@app.get("/api/fundamentals/{symbol}")
+def api_get_fundamentals(symbol: str, as_of_date: str | None = None) -> dict[str, Any]:
+    return compute_fundamental_metrics(
+        symbol, as_of_date=as_of_date, db_path=_db_path()
+    )
+
+
+@app.get("/api/fundamentals/{symbol}/history")
+def api_get_fundamentals_history(symbol: str) -> dict[str, Any]:
+    return {"statements": list_financial_statements(symbol, latest_only=False, db_path=_db_path())}
+
+
+@app.post("/api/fundamentals", status_code=201)
+def api_save_fundamental(payload: FundamentalStatementRequest) -> dict[str, Any]:
+    try:
+        stmt = save_financial_statement(**payload.model_dump(), db_path=_db_path())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"statement": stmt}
+
+
+@app.post("/api/fundamentals/import-csv")
+def api_import_fundamentals_csv(payload: FundamentalsCsvRequest) -> dict[str, Any]:
+    return import_fundamentals_csv(
+        payload.csv_text,
+        source=payload.source,
+        source_url=payload.source_url,
+        db_path=_db_path(),
+    )
+
+
+@app.get("/api/red-flags/rules")
+def api_list_red_flag_rules() -> dict[str, Any]:
+    return {"rules": list_red_flag_rules(db_path=_db_path())}
+
+
+@app.patch("/api/red-flags/rules/{flag_key}")
+def api_update_red_flag_rule(
+    flag_key: str, payload: RedFlagUpdateRequest
+) -> dict[str, Any]:
+    try:
+        rule = update_red_flag_rule(
+            flag_key,
+            threshold=payload.threshold,
+            action=payload.action,
+            db_path=_db_path(),
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"rule": rule}
+
+
+@app.get("/api/red-flags/{symbol}")
+def api_evaluate_red_flags(symbol: str) -> dict[str, Any]:
+    return evaluate_red_flags(symbol, db_path=_db_path())
+
+
+@app.get("/api/backtest")
+def api_run_backtest(
+    strategy: str = "all",
+    start_date: str | None = None,
+    end_date: str | None = None,
+    initial_capital: float = 400_000.0,
+    top_n: int = 4,
+    rebalance_days: int = 21,
+    fee_bps: float = 15.0,
+    cgt_rate_pct: float = 15.0,
+) -> dict[str, Any]:
+    db = _db_path()
+    try:
+        if strategy == "all":
+            return run_all_strategy_backtests(
+                db_path=db,
+                start_date=start_date,
+                end_date=end_date,
+                initial_capital=initial_capital,
+                top_n=top_n,
+                rebalance_days=rebalance_days,
+                fee_bps=fee_bps,
+                cgt_rate_pct=cgt_rate_pct,
+            )
+        return run_strategy_backtest(
+            strategy,
+            db_path=db,
+            start_date=start_date,
+            end_date=end_date,
+            initial_capital=initial_capital,
+            top_n=top_n,
+            rebalance_days=rebalance_days,
+            fee_bps=fee_bps,
+            cgt_rate_pct=cgt_rate_pct,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @app.get("/api/coverage")
