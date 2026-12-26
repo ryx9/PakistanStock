@@ -42,6 +42,23 @@ from pakistan_stock.fundamentals import (
     list_financial_statements,
     save_financial_statement,
 )
+from pakistan_stock.monitoring import (
+    add_announcement,
+    add_watchlist_symbol,
+    create_alert_rule,
+    delete_watchlist_symbol,
+    evaluate_alerts,
+    evaluate_pre_trade_risk,
+    get_risk_settings,
+    list_alert_events,
+    list_alert_rules,
+    list_announcements,
+    list_theses,
+    list_watchlist,
+    retry_failed_alerts,
+    save_thesis,
+    update_risk_settings,
+)
 from pakistan_stock.red_flags import (
     evaluate_red_flags,
     list_red_flag_rules,
@@ -2869,6 +2886,157 @@ def api_run_backtest(
             fee_bps=fee_bps,
             cgt_rate_pct=cgt_rate_pct,
         )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+class AnnouncementCreateRequest(BaseModel):
+    symbol: str
+    title: str
+    published_date: str
+    body: str = ""
+    category: str | None = None
+    source: str = "manual"
+    source_url: str = ""
+
+
+class WatchlistAddRequest(BaseModel):
+    symbol: str
+    notes: str = ""
+
+
+class AlertRuleCreateRequest(BaseModel):
+    rule_type: Literal["price_above", "price_below", "stop_loss", "volume_spike", "new_filing", "book_closure", "stale_sync"]
+    symbol: str | None = None
+    threshold: float | None = None
+    channel: Literal["log", "telegram", "email"] = "log"
+    notes: str = ""
+
+
+class RiskSettingsUpdateRequest(BaseModel):
+    max_stock_weight_pct: float | None = Field(default=None, gt=0.0, le=100.0)
+    max_sector_weight_pct: float | None = Field(default=None, gt=0.0, le=100.0)
+    max_risk_per_trade_pct: float | None = Field(default=None, gt=0.0, le=100.0)
+    max_days_to_exit: float | None = Field(default=None, gt=0.0)
+    participation_rate_pct: float | None = Field(default=None, gt=0.0, le=100.0)
+
+
+class PreTradeRiskRequest(BaseModel):
+    symbol: str
+    quantity: float = Field(..., gt=0.0)
+    price: float = Field(..., gt=0.0)
+    stop_price: float | None = None
+
+
+class ThesisWriteRequest(BaseModel):
+    symbol: str
+    reason: str
+    portfolio_id: int | None = None
+    target_price: float | None = None
+    stop_loss_price: float | None = None
+    invalidation_condition: str = ""
+    review_date: str | None = None
+    status: Literal["active", "achieved", "invalidated", "closed"] = "active"
+
+
+@app.get("/api/watchlist")
+def api_list_watchlist() -> dict[str, Any]:
+    return {"items": list_watchlist(db_path=_db_path())}
+
+
+@app.post("/api/watchlist", status_code=201)
+def api_add_watchlist(payload: WatchlistAddRequest) -> dict[str, Any]:
+    try:
+        return {"item": add_watchlist_symbol(payload.symbol, payload.notes, db_path=_db_path())}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.delete("/api/watchlist/{symbol}")
+def api_delete_watchlist(symbol: str) -> dict[str, Any]:
+    return {"deleted": delete_watchlist_symbol(symbol, db_path=_db_path())}
+
+
+@app.get("/api/announcements")
+def api_list_announcements(symbol: str = "", category: str = "", limit: int = 100) -> dict[str, Any]:
+    return {"announcements": list_announcements(symbol=symbol, category=category, limit=limit, db_path=_db_path())}
+
+
+@app.post("/api/announcements", status_code=201)
+def api_create_announcement(payload: AnnouncementCreateRequest) -> dict[str, Any]:
+    try:
+        return {"announcement": add_announcement(**payload.model_dump(), db_path=_db_path())}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/api/alerts/rules")
+def api_list_alert_rules() -> dict[str, Any]:
+    return {"rules": list_alert_rules(db_path=_db_path())}
+
+
+@app.post("/api/alerts/rules", status_code=201)
+def api_create_alert_rule(payload: AlertRuleCreateRequest) -> dict[str, Any]:
+    return {"rule": create_alert_rule(**payload.model_dump(), db_path=_db_path())}
+
+
+@app.get("/api/alerts/events")
+def api_list_alert_events(limit: int = 100) -> dict[str, Any]:
+    return {"events": list_alert_events(limit=limit, db_path=_db_path())}
+
+
+@app.post("/api/alerts/evaluate")
+def api_evaluate_alerts(deliver: bool = True) -> dict[str, Any]:
+    return evaluate_alerts(db_path=_db_path(), deliver=deliver)
+
+
+@app.post("/api/alerts/retry")
+def api_retry_alerts() -> dict[str, Any]:
+    return retry_failed_alerts(db_path=_db_path())
+
+
+@app.get("/api/risk/settings")
+def api_get_risk_settings() -> dict[str, Any]:
+    return get_risk_settings(db_path=_db_path())
+
+
+@app.patch("/api/risk/settings")
+def api_update_risk_settings(payload: RiskSettingsUpdateRequest) -> dict[str, Any]:
+    return update_risk_settings(**payload.model_dump(), db_path=_db_path())
+
+
+@app.post("/api/portfolios/{portfolio_id}/risk-check")
+def api_pre_trade_risk(portfolio_id: int, payload: PreTradeRiskRequest) -> dict[str, Any]:
+    try:
+        return evaluate_pre_trade_risk(
+            portfolio_id,
+            symbol=payload.symbol,
+            quantity=payload.quantity,
+            price=payload.price,
+            stop_price=payload.stop_price,
+            db_path=_db_path(),
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.get("/api/theses")
+def api_list_theses() -> dict[str, Any]:
+    return {"theses": list_theses(db_path=_db_path())}
+
+
+@app.post("/api/theses", status_code=201)
+def api_create_thesis(payload: ThesisWriteRequest) -> dict[str, Any]:
+    try:
+        return {"thesis": save_thesis(**payload.model_dump(), db_path=_db_path())}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.put("/api/theses/{thesis_id}")
+def api_update_thesis(thesis_id: int, payload: ThesisWriteRequest) -> dict[str, Any]:
+    try:
+        return {"thesis": save_thesis(**payload.model_dump(), thesis_id=thesis_id, db_path=_db_path())}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
