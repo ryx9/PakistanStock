@@ -1,0 +1,11 @@
+[Unit]
+Description=PSX Market Explorer encrypted SQLite backup
+After=local-fs.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/rixx/Projects/Personal/PakistanStock
+EnvironmentFile=-/home/rixx/Projects/Personal/PakistanStock/.env
+ExecStart=/home/rixx/Projects/Personal/PakistanStock/.venv/bin/python -m pakistan_stock.backup backup --label scheduled
+StandardOutput=append:/home/rixx/Projects/Personal/PakistanStock/data/psx-backup.log
+StandardError=append:/home/rixx/Projects/Personal/PakistanStock/data/psx-backup.log

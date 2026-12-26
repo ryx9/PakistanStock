@@ -18,6 +18,12 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from pakistan_stock.analysis import add_indicators, sanitize_ohlc, summarize
+from pakistan_stock.backup import (
+    DEFAULT_BACKUP_DIR,
+    backup_before_migration,
+    create_encrypted_backup,
+    list_backups,
+)
 from pakistan_stock.database import (
     DEFAULT_DB_PATH,
     create_portfolio,
@@ -2462,6 +2468,28 @@ def api_seed_recommended(portfolio_id: int) -> dict[str, Any]:
         raise HTTPException(status_code=404, detail=f"Portfolio #{portfolio_id} not found.")
     market = load_latest_market_snapshot(db)
     return {"seeded_trades": count, "freshness": _freshness_info(market), **detail}
+
+
+@app.get("/api/backups")
+def api_list_backups() -> dict[str, Any]:
+    return {
+        "backup_dir": str(DEFAULT_BACKUP_DIR),
+        "passphrase_configured": bool(os.getenv("PSX_BACKUP_PASSPHRASE", "").strip()),
+        "secondary_dir": os.getenv("PSX_BACKUP_SECONDARY_DIR", "").strip() or None,
+        "backups": list_backups(DEFAULT_BACKUP_DIR),
+    }
+
+
+@app.post("/api/backups/run")
+def api_run_backup() -> dict[str, Any]:
+    db = _db_path()
+    try:
+        manifest = create_encrypted_backup(db, label="manual")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    return {"ok": True, "backup": manifest}
 
 
 @app.get("/api/coverage")

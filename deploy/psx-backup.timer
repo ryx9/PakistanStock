@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily encrypted backup timer for PSX Market Explorer
+
+[Timer]
+OnCalendar=*-*-* 22:00:00
+Persistent=true
+RandomizedDelaySec=5m
+
+[Install]
+WantedBy=timers.target
