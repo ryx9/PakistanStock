@@ -25,6 +25,13 @@ from pakistan_stock.backup import (
     list_backups,
 )
 from pakistan_stock.backtest import run_all_strategy_backtests, run_strategy_backtest
+from pakistan_stock.context import (
+    compute_dividend_calendar,
+    compute_valuation_context,
+    import_macro_csv,
+    list_macro_series,
+    save_macro_point,
+)
 from pakistan_stock.corporate_actions import (
     apply_corporate_action_to_portfolio,
     create_corporate_action,
@@ -3039,6 +3046,57 @@ def api_update_thesis(thesis_id: int, payload: ThesisWriteRequest) -> dict[str, 
         return {"thesis": save_thesis(**payload.model_dump(), thesis_id=thesis_id, db_path=_db_path())}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+class MacroPointRequest(BaseModel):
+    series_key: Literal["policy_rate", "inflation_cpi", "usd_pkr", "brent_oil", "foreign_flows"]
+    period_date: str
+    value: float
+    source: str = "manual"
+    source_url: str = ""
+    published_date: str | None = None
+    notes: str = ""
+
+
+class MacroCsvRequest(BaseModel):
+    csv_text: str
+    source: str = "csv_import"
+    source_url: str = ""
+
+
+@app.get("/api/valuation/{symbol}")
+def api_valuation_context(symbol: str) -> dict[str, Any]:
+    return compute_valuation_context(symbol, db_path=_db_path())
+
+
+@app.get("/api/macro")
+def api_list_macro(series_key: str = "") -> dict[str, Any]:
+    return list_macro_series(series_key=series_key, db_path=_db_path())
+
+
+@app.post("/api/macro", status_code=201)
+def api_save_macro_point(payload: MacroPointRequest) -> dict[str, Any]:
+    try:
+        return {"point": save_macro_point(**payload.model_dump(), db_path=_db_path())}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/macro/import-csv")
+def api_import_macro_csv(payload: MacroCsvRequest) -> dict[str, Any]:
+    return import_macro_csv(
+        payload.csv_text,
+        source=payload.source,
+        source_url=payload.source_url,
+        db_path=_db_path(),
+    )
+
+
+@app.get("/api/dividend-calendar")
+def api_dividend_calendar(portfolio_id: int | None = None, filer: bool = True) -> dict[str, Any]:
+    return compute_dividend_calendar(
+        portfolio_id=portfolio_id, filer=filer, db_path=_db_path()
+    )
 
 
 @app.get("/api/coverage")
