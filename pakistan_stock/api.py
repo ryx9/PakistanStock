@@ -24,6 +24,28 @@ from pakistan_stock.backup import (
     create_encrypted_backup,
     list_backups,
 )
+from pakistan_stock.corporate_actions import (
+    apply_corporate_action_to_portfolio,
+    create_corporate_action,
+    detect_potential_splits,
+    ensure_corporate_action_tables,
+    get_adjusted_prices,
+    list_applications,
+    list_corporate_actions,
+    undo_corporate_action_application,
+    update_corporate_action_status,
+)
+from pakistan_stock.reconciliation import (
+    ensure_reconciliation_tables,
+    import_statement_csv,
+    reconcile_portfolio,
+)
+from pakistan_stock.tax import (
+    compute_tax_report,
+    ensure_tax_tables,
+    list_tax_configs,
+    upsert_tax_config,
+)
 from pakistan_stock.database import (
     DEFAULT_DB_PATH,
     create_portfolio,
@@ -2470,6 +2492,57 @@ def api_seed_recommended(portfolio_id: int) -> dict[str, Any]:
     return {"seeded_trades": count, "freshness": _freshness_info(market), **detail}
 
 
+class CorporateActionCreateRequest(BaseModel):
+    symbol: str
+    action_type: Literal["SPLIT", "BONUS", "RIGHTS", "DIVIDEND", "BOOK_CLOSURE"]
+    ex_date: str
+    record_date: str | None = None
+    payment_date: str | None = None
+    book_closure_from: str | None = None
+    book_closure_to: str | None = None
+    ratio_from: float = 1.0
+    ratio_to: float = 1.0
+    ratio_pct: float | None = None
+    subscription_price: float | None = None
+    dividend_per_share: float | None = None
+    source: str = "manual"
+    source_url: str = ""
+    period: str = ""
+    published_date: str | None = None
+    status: Literal["detected", "approved", "ignored"] = "approved"
+    notes: str = ""
+
+
+class CorporateActionApplyRequest(BaseModel):
+    portfolio_id: int
+    subscribed: bool = False
+    wht_pct: float = Field(default=15.0, ge=0.0, le=50.0)
+    cash_in_lieu_per_fraction: float = Field(default=0.0, ge=0.0)
+
+
+class TaxConfigRequest(BaseModel):
+    name: str
+    effective_from: str
+    effective_to: str | None = None
+    same_day_average: bool = True
+    loss_carry_forward_years: int = Field(default=3, ge=0, le=10)
+    filer_dividend_wht_pct: float = Field(default=15.0, ge=0.0, le=50.0)
+    non_filer_dividend_wht_pct: float = Field(default=30.0, ge=0.0, le=60.0)
+    cgt_brackets: list[dict[str, Any]] | None = None
+    source_citation: str = ""
+    source_url: str = ""
+    is_active: bool = True
+    notes: str = ""
+
+
+class StatementImportRequest(BaseModel):
+    source_type: Literal["broker_csv", "cdc_csv"] = "broker_csv"
+    filename: str = "statement.csv"
+    csv_text: str
+    column_mapping: dict[str, str] | None = None
+    notes: str = ""
+
+
 @app.get("/api/backups")
 def api_list_backups() -> dict[str, Any]:
     return {
@@ -2490,6 +2563,168 @@ def api_run_backup() -> dict[str, Any]:
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
     return {"ok": True, "backup": manifest}
+
+
+@app.get("/api/corporate-actions")
+def api_list_corporate_actions(
+    symbol: str = "", status: str = "", action_type: str = ""
+) -> dict[str, Any]:
+    db = _db_path()
+    return {
+        "actions": list_corporate_actions(
+            symbol=symbol, status=status, action_type=action_type, db_path=db
+        )
+    }
+
+
+@app.post("/api/corporate-actions", status_code=201)
+def api_create_corporate_action(payload: CorporateActionCreateRequest) -> dict[str, Any]:
+    db = _db_path()
+    try:
+        action = create_corporate_action(**payload.model_dump(), db_path=db)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"action": action}
+
+
+@app.post("/api/corporate-actions/detect")
+def api_detect_corporate_actions(
+    jump_threshold: float = 0.35, lookback_days: int = 180
+) -> dict[str, Any]:
+    db = _db_path()
+    found = detect_potential_splits(
+        db_path=db, jump_threshold=jump_threshold, lookback_days=lookback_days
+    )
+    return {"detected_count": len(found), "detected": found}
+
+
+@app.patch("/api/corporate-actions/{action_id}/status")
+def api_update_corporate_action_status(
+    action_id: int, status: Literal["detected", "approved", "ignored"] = Query(...)
+) -> dict[str, Any]:
+    db = _db_path()
+    try:
+        updated = update_corporate_action_status(action_id, status, db_path=db)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"action": updated}
+
+
+@app.post("/api/corporate-actions/{action_id}/apply")
+def api_apply_corporate_action(
+    action_id: int, payload: CorporateActionApplyRequest
+) -> dict[str, Any]:
+    db = _db_path()
+    try:
+        app_rec = apply_corporate_action_to_portfolio(
+            action_id,
+            payload.portfolio_id,
+            subscribed=payload.subscribed,
+            wht_pct=payload.wht_pct,
+            cash_in_lieu_per_fraction=payload.cash_in_lieu_per_fraction,
+            db_path=db,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"application": app_rec}
+
+
+@app.post("/api/corporate-actions/applications/{application_id}/undo")
+def api_undo_corporate_action(application_id: int) -> dict[str, Any]:
+    db = _db_path()
+    try:
+        rec = undo_corporate_action_application(application_id, db_path=db)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"application": rec}
+
+
+@app.get("/api/corporate-actions/applications")
+def api_list_ca_applications(portfolio_id: int | None = None) -> dict[str, Any]:
+    return {"applications": list_applications(portfolio_id, db_path=_db_path())}
+
+
+@app.get("/api/stocks/{symbol}/adjusted-prices")
+def api_stock_adjusted_prices(symbol: str) -> dict[str, Any]:
+    return get_adjusted_prices(symbol, db_path=_db_path())
+
+
+@app.get("/api/tax/configs")
+def api_list_tax_configs() -> dict[str, Any]:
+    return {"configs": list_tax_configs(db_path=_db_path())}
+
+
+@app.post("/api/tax/configs", status_code=201)
+def api_create_tax_config(payload: TaxConfigRequest) -> dict[str, Any]:
+    try:
+        cfg = upsert_tax_config(**payload.model_dump(), db_path=_db_path())
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"config": cfg}
+
+
+@app.put("/api/tax/configs/{config_id}")
+def api_update_tax_config(config_id: int, payload: TaxConfigRequest) -> dict[str, Any]:
+    try:
+        cfg = upsert_tax_config(**payload.model_dump(), config_id=config_id, db_path=_db_path())
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"config": cfg}
+
+
+@app.get("/api/portfolios/{portfolio_id}/tax-report")
+def api_portfolio_tax_report(
+    portfolio_id: int, filer: bool = True, config_id: int | None = None
+) -> dict[str, Any]:
+    try:
+        return compute_tax_report(
+            portfolio_id, filer=filer, config_id=config_id, db_path=_db_path()
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/portfolios/{portfolio_id}/reconcile/import")
+def api_import_statement(
+    portfolio_id: int, payload: StatementImportRequest
+) -> dict[str, Any]:
+    db = _db_path()
+    try:
+        res = import_statement_csv(
+            portfolio_id,
+            source_type=payload.source_type,
+            filename=payload.filename,
+            csv_text=payload.csv_text,
+            column_mapping=payload.column_mapping,
+            notes=payload.notes,
+            db_path=db,
+        )
+        recon = reconcile_portfolio(portfolio_id, db_path=db)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"import_result": res, "reconciliation": recon}
+
+
+@app.get("/api/portfolios/{portfolio_id}/reconcile")
+def api_reconcile_portfolio(
+    portfolio_id: int, source_type: str | None = None
+) -> dict[str, Any]:
+    try:
+        return reconcile_portfolio(
+            portfolio_id, source_type=source_type, db_path=_db_path()
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 @app.get("/api/coverage")
