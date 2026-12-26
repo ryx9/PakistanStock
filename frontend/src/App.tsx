@@ -5,6 +5,7 @@ import { ComparePage } from './pages/ComparePage';
 import { CoveragePage } from './pages/CoveragePage';
 import { MarketMapPage } from './pages/MarketMapPage';
 import { MarketOverviewPage } from './pages/MarketOverviewPage';
+import { OpsPage } from './pages/OpsPage';
 import { PicksPage } from './pages/PicksPage';
 import { ScreenerPage } from './pages/ScreenerPage';
 import { SectorsPage } from './pages/SectorsPage';
@@ -35,6 +36,7 @@ export function App() {
               <Route path="/" element={<MarketOverviewPage />} />
               <Route path="/picks" element={<PicksPage />} />
               <Route path="/trading" element={<TradingPage />} />
+              <Route path="/ops" element={<OpsPage />} />
               <Route path="/map" element={<MarketMapPage />} />
               <Route path="/sectors" element={<SectorsPage />} />
               <Route path="/sectors/:sector" element={<SectorsPage />} />
