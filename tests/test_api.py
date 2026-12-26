@@ -889,4 +889,182 @@ def test_investment_picks_endpoint_ranks_clean_equities_and_filters_traps(tmp_pa
     assert by_sym["POL"]["value_income_score"] > by_sym["MEBL"]["value_income_score"]
 
 
+def test_paper_and_live_trading_accounting_losses_and_validation(tmp_path: Path, monkeypatch) -> None:
+    db_path = tmp_path / "trading_test.sqlite3"
+    initialize(db_path)
+
+    save_universe(
+        pd.DataFrame(
+            [
+                {"symbol": "POL", "name": "Pakistan Oilfields", "sector": "OIL & GAS EXPLORATION", "is_etf": False, "is_debt": False, "is_gem": False},
+                {"symbol": "ILP", "name": "Interloop Limited", "sector": "TEXTILE COMPOSITE", "is_etf": False, "is_debt": False, "is_gem": False},
+            ]
+        ),
+        db_path,
+    )
+    save_prices(
+        "POL",
+        pd.DataFrame(
+            [
+                {"date": "2026-12-01", "open": 600.0, "high": 605.0, "low": 598.0, "close": 600.0, "volume": 100000},
+                {"date": "2026-12-02", "open": 600.0, "high": 630.0, "low": 599.0, "close": 620.0, "volume": 120000},
+                {"date": "2026-12-03", "open": 620.0, "high": 650.0, "low": 618.0, "close": 640.0, "volume": 130000},
+            ]
+        ),
+        db_path,
+    )
+    save_prices(
+        "ILP",
+        pd.DataFrame(
+            [
+                {"date": "2026-12-01", "open": 100.0, "high": 101.0, "low": 99.0, "close": 100.0, "volume": 200000},
+                {"date": "2026-12-02", "open": 100.0, "high": 100.0, "low": 90.0, "close": 90.0, "volume": 250000},
+                {"date": "2026-12-03", "open": 90.0, "high": 92.0, "low": 88.0, "close": 90.0, "volume": 180000},
+            ]
+        ),
+        db_path,
+    )
+    save_index_prices(
+        "KSE100",
+        pd.DataFrame(
+            [
+                {"date": "2026-12-01", "open": 100000.0, "high": 100500.0, "low": 99500.0, "close": 100000.0, "volume": 1000000},
+                {"date": "2026-12-02", "open": 100000.0, "high": 101000.0, "low": 99800.0, "close": 100500.0, "volume": 1000000},
+                {"date": "2026-12-03", "open": 100500.0, "high": 101500.0, "low": 100200.0, "close": 101000.0, "volume": 1000000},
+            ]
+        ),
+        db_path,
+    )
+    save_market_snapshot(
+        pd.DataFrame(
+            [
+                {"symbol": "POL", "sector_name": "OIL & GAS EXPLORATION", "price": 640.0, "change_pct": 3.23, "dividend_yield": 12.0, "pe_ratio": 5.5},
+                {"symbol": "ILP", "sector_name": "TEXTILE COMPOSITE", "price": 90.0, "change_pct": 0.0, "dividend_yield": 4.0, "pe_ratio": 9.5},
+            ]
+        ),
+        "2026-12-03T12:00:00+00:00",
+        db_path,
+    )
+
+    monkeypatch.setenv("PSX_DB_PATH", str(db_path))
+    client = TestClient(api_module.app)
+
+    # Default paper & live books auto-created
+    listed = client.get("/api/portfolios")
+    assert listed.status_code == 200
+    portfolios = listed.json()["portfolios"]
+    assert len(portfolios) == 2
+    paper = next(p for p in portfolios if p["mode"] == "paper")
+    live = next(p for p in portfolios if p["mode"] == "live")
+
+    # Quote lookup
+    q = client.get("/api/trading/quote/pol")
+    assert q.status_code == 200
+    assert q.json()["price"] == 640.0
+
+    # Paper mode rejects buy exceeding available cash
+    over_buy = client.post(
+        f"/api/portfolios/{paper['id']}/trades",
+        json={"symbol": "POL", "trade_type": "BUY", "trade_date": "2026-12-01", "quantity": 1000, "price": 600.0},
+    )
+    assert over_buy.status_code == 400
+    assert "Insufficient cash" in over_buy.json()["detail"]
+
+    # Buy POL (100 @ 600, fee 100 -> basis 60,100) and ILP (500 @ 100, fee 100 -> basis 50,100)
+    b1 = client.post(
+        f"/api/portfolios/{paper['id']}/trades",
+        json={"symbol": "POL", "trade_type": "BUY", "trade_date": "2026-12-01", "quantity": 100, "price": 600.0, "fees": 100.0, "notes": "core"},
+    )
+    assert b1.status_code == 201
+    pol_buy_id = b1.json()["trade"]["id"]
+
+    b2 = client.post(
+        f"/api/portfolios/{paper['id']}/trades",
+        json={"symbol": "ILP", "trade_type": "BUY", "trade_date": "2026-12-01", "quantity": 500, "price": 100.0, "fees": 100.0},
+    )
+    assert b2.status_code == 201
+
+    # Reject selling more than held
+    bad_sell = client.post(
+        f"/api/portfolios/{paper['id']}/trades",
+        json={"symbol": "ILP", "trade_type": "SELL", "trade_date": "2026-12-02", "quantity": 999, "price": 90.0},
+    )
+    assert bad_sell.status_code == 400
+
+    # Sell 200 ILP at a LOSS (90.0, fee 50): cost removed = 200 * (50100/500) = 20,040; proceeds = 17,950 -> realized = -2,090
+    s1 = client.post(
+        f"/api/portfolios/{paper['id']}/trades",
+        json={"symbol": "ILP", "trade_type": "SELL", "trade_date": "2026-12-02", "quantity": 200, "price": 90.0, "fees": 50.0, "notes": "cut partial"},
+    )
+    assert s1.status_code == 201
+
+    # Sell 50 POL at a PROFIT (640.0, fee 50): cost removed = 50 * 601 = 30,050; proceeds = 31,950 -> realized = +1,900
+    s2 = client.post(
+        f"/api/portfolios/{paper['id']}/trades",
+        json={"symbol": "POL", "trade_type": "SELL", "trade_date": "2026-12-03", "quantity": 50, "price": 640.0, "fees": 50.0},
+    )
+    assert s2.status_code == 201
+
+    # Dividend on remaining 50 POL (10 PKR/sh gross = 500, WHT 75 -> net 425)
+    div = client.post(
+        f"/api/portfolios/{paper['id']}/trades",
+        json={"symbol": "POL", "trade_type": "DIVIDEND", "trade_date": "2026-12-03", "quantity": 50, "price": 10.0, "tax": 75.0},
+    )
+    assert div.status_code == 201
+    detail = div.json()
+
+    assert detail["summary"]["realized_pnl"] == -190.0  # -2090 + 1900
+    assert detail["summary"]["dividends_received"] == 425.0
+    assert detail["summary"]["total_fees_paid"] == 300.0
+    assert detail["summary"]["total_tax_paid"] == 75.0
+    # Open positions: 50 POL (cost 30,050, mv 32,000, unrl +1,950), 300 ILP (cost 30,060, mv 27,000, unrl -3,060)
+    assert detail["summary"]["unrealized_pnl"] == -1110.0
+    # Net P&L = -1110 + (-190) + 425 = -875.0
+    assert detail["summary"]["net_pnl"] == -875.0
+    assert detail["summary"]["open_winners_count"] == 1
+    assert detail["summary"]["open_losers_count"] == 1
+    assert detail["risk_metrics"]["closed_trade_count"] == 2
+    assert detail["risk_metrics"]["winning_trades"] == 1
+    assert detail["risk_metrics"]["losing_trades"] == 1
+    assert detail["risk_metrics"]["win_rate_pct"] == 50.0
+    assert detail["risk_metrics"]["avg_win_pkr"] == 1900.0
+    assert detail["risk_metrics"]["avg_loss_pkr"] == -2090.0
+    assert detail["risk_metrics"]["max_drawdown_pct"] < 0
+    assert detail["summary"]["kse100_return_pct"] == 1.0
+    assert len(detail["equity_curve"]) == 3
+
+    # Cannot delete POL buy because 50 POL were subsequently sold
+    bad_del = client.delete(f"/api/portfolios/{paper['id']}/trades/{pol_buy_id}")
+    assert bad_del.status_code == 400
+
+    # Live tracker allows recording a real buy without pre-funding and flags negative cash
+    live_buy = client.post(
+        f"/api/portfolios/{live['id']}/trades",
+        json={"symbol": "POL", "trade_type": "BUY", "trade_date": "2026-12-01", "quantity": 10, "price": 600.0, "fees": 9.0},
+    )
+    assert live_buy.status_code == 201
+    assert live_buy.json()["summary"]["cash_negative"] is True
+    assert live_buy.json()["summary"]["cash_balance"] == -6009.0
+
+    # Cannot reset live portfolio
+    bad_reset = client.post(f"/api/portfolios/{live['id']}/reset", json={"reseed_recommended": False})
+    assert bad_reset.status_code == 400
+
+    # Deposit fixes negative cash on live book
+    dep = client.post(
+        f"/api/portfolios/{live['id']}/trades",
+        json={"trade_type": "DEPOSIT", "trade_date": "2026-12-01", "quantity": 1, "price": 10000.0},
+    )
+    assert dep.status_code == 201
+    assert dep.json()["summary"]["cash_negative"] is False
+    assert dep.json()["summary"]["cash_balance"] == 3991.0
+
+    # Reset paper book to empty
+    rst = client.post(f"/api/portfolios/{paper['id']}/reset", json={"reseed_recommended": False})
+    assert rst.status_code == 200
+    assert rst.json()["summary"]["trade_count"] == 0
+    assert rst.json()["summary"]["cash_balance"] == 400000.0
+
+
+
 
