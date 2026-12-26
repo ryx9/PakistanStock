@@ -59,12 +59,39 @@ def _load_universe_panel(db_path: str | Path, start_date: str, end_date: str) ->
             }
         )
 
+    # Batch-load all approved/applied SPLIT/BONUS corporate actions ONCE (avoid N+1 DB connections!)
+    from pakistan_stock.corporate_actions import ensure_corporate_action_tables
+
+    ensure_corporate_action_tables(db_path)
+    events_by_sym: dict[str, list[dict[str, Any]]] = {}
+    with connect(db_path) as conn:
+        for r in conn.execute(
+            """
+            SELECT UPPER(symbol) AS sym, ex_date, ratio_from, ratio_to
+            FROM corporate_actions
+            WHERE action_type IN ('SPLIT', 'BONUS')
+              AND status IN ('approved', 'applied')
+            ORDER BY ex_date ASC, id ASC
+            """
+        ).fetchall():
+            events_by_sym.setdefault(str(r["sym"]), []).append(dict(r))
+
     panel: dict[str, pd.DataFrame] = {}
     for sym, rows in grouped.items():
         df = pd.DataFrame(rows)
-        adj = apply_split_adjustments_to_frame(sym, df, db_path)
-        adj["px"] = adj["adj_close"].fillna(adj["close"])
-        panel[sym] = adj.set_index("date", drop=False)
+        ev_list = events_by_sym.get(sym)
+        if ev_list:
+            df["adj_close"] = df["close"].astype(float)
+            for ev in ev_list:
+                rf = float(ev["ratio_from"])
+                rt = float(ev["ratio_to"])
+                factor = rt / rf if rf > 0 else 1.0
+                if factor > 0 and abs(factor - 1.0) > 1e-12:
+                    df.loc[df["date"] < str(ev["ex_date"]), "adj_close"] /= factor
+            df["px"] = df["adj_close"]
+        else:
+            df["px"] = df["close"].astype(float)
+        panel[sym] = df.set_index("date", drop=False)
 
     kse = {str(r["date"]): float(r["close"]) for r in idx_rows}
     all_dates = sorted({d for df in panel.values() for d in df["date"].tolist()} | set(kse.keys()))
