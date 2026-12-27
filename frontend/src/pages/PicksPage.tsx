@@ -38,21 +38,6 @@ const LEADERBOARD_COLUMNS: TableColumn[] = [
   { key: 'headline', label: 'Thesis' },
 ];
 
-function PillarBar({ label, score }: { label: string; score: number | null }) {
-  const val = score ?? 0;
-  return (
-    <div className="space-y-1">
-      <div className="flex items-center justify-between text-[11px]">
-        <span className="text-[var(--ink-muted)]">{label}</span>
-        <span className="tabular-nums text-[var(--ink)]">{score !== null ? val.toFixed(0) : '—'}</span>
-      </div>
-      <div className="h-1 bg-[var(--border)] overflow-hidden">
-        <div className="h-full bg-[var(--ink)]" style={{ width: `${Math.min(100, Math.max(0, val))}%` }} />
-      </div>
-    </div>
-  );
-}
-
 function SpotlightPanel({
   pick,
   inCompare,
@@ -63,120 +48,122 @@ function SpotlightPanel({
   onToggleCompare: () => void;
 }) {
   return (
-    <div className="p-4 flex flex-col justify-between gap-3 border-b lg:border-b-0 lg:border-r last:border-r-0 border-[var(--border)]">
-      <div className="space-y-3">
-        <div className="flex items-start justify-between gap-2">
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-[12px] tabular-nums text-[var(--ink-muted)]">#{pick.rank}</span>
-              <Link
-                to={`/stocks/${encodeURIComponent(pick.symbol)}`}
-                className="text-[16px] font-semibold terminal-link"
-              >
-                {pick.symbol}
-              </Link>
-              <span className="border border-[var(--border)] rounded px-1.5 py-0.5 text-[11px] text-[var(--ink)]">
-                {pick.verdict}
-              </span>
-            </div>
-            <div className="text-[12px] text-[var(--ink-muted)] truncate mt-0.5" title={pick.name}>
-              {pick.name}
-            </div>
-            <div className="text-[12px] mt-0.5">
-              <Link to={`/sectors/${encodeURIComponent(pick.sector_name)}`} className="terminal-link text-[var(--ink-muted)]">
-                {pick.sector_name}
-              </Link>
-              {pick.index_tags.length > 0 && (
-                <span className="text-[var(--ink-muted)] ml-2 text-[11px]">{pick.index_tags.slice(0, 3).join(' · ')}</span>
-              )}
-            </div>
+    <article className="py-4 border-b border-[var(--border)] space-y-2.5">
+      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+        {/* Identity */}
+        <div className="min-w-0 lg:w-[290px] shrink-0">
+          <div className="flex items-baseline gap-2.5">
+            <span className="text-[13px] tabular-nums text-[var(--ink-muted)]">#{pick.rank}</span>
+            <Link
+              to={`/stocks/${encodeURIComponent(pick.symbol)}`}
+              className="text-[18px] font-semibold terminal-link"
+            >
+              {pick.symbol}
+            </Link>
+            <span className="text-[12px] text-[var(--ink-muted)]">{pick.verdict}</span>
           </div>
-
-          <div className="text-right shrink-0">
-            <div className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)]">Score</div>
-            <div className="text-[20px] font-semibold tabular-nums leading-tight">{pick.conviction_score.toFixed(1)}</div>
+          <div className="text-[13px] text-[var(--ink-muted)] truncate mt-0.5" title={pick.name}>
+            {pick.name}
           </div>
+          <p className="text-[13px] text-[var(--ink)] mt-1 line-clamp-1" title={pick.headline}>
+            {pick.headline}
+          </p>
         </div>
 
-        <p className="text-[13px] text-[var(--ink)] border-l-2 border-[var(--border)] pl-2.5">{pick.headline}</p>
-
-        <div className="grid grid-cols-3 gap-x-3 gap-y-2 text-[12px] tabular-nums">
+        {/* Key Numbers — generous spacing, zero boxes */}
+        <div className="grid grid-cols-3 sm:grid-cols-5 gap-x-5 gap-y-2 flex-1 tabular-nums">
           <div>
-            <div className="text-[11px] text-[var(--ink-muted)]">Price</div>
-            <div className="font-medium">PKR {fmtNumber(pick.price)}</div>
+            <div className="text-[11px] uppercase tracking-[0.04em] text-[var(--ink-muted)]">Price</div>
+            <div className="text-[14px] font-medium">PKR {fmtNumber(pick.price)}</div>
           </div>
           <div>
-            <div className="text-[11px] text-[var(--ink-muted)]">1Y Return</div>
-            <div className={`font-medium ${pctColorClass(pick.ret_1y_pct)}`}>{fmtPercent(pick.ret_1y_pct)}</div>
+            <div className="text-[11px] uppercase tracking-[0.04em] text-[var(--ink-muted)]">1Y</div>
+            <div className={`text-[14px] font-medium ${pctColorClass(pick.ret_1y_pct)}`}>
+              {fmtPercent(pick.ret_1y_pct)}
+            </div>
           </div>
           <div>
-            <div className="text-[11px] text-[var(--ink-muted)]">P/E · Div</div>
-            <div className="font-medium">
+            <div className="text-[11px] uppercase tracking-[0.04em] text-[var(--ink-muted)]">Alpha</div>
+            <div className={`text-[14px] font-medium ${pctColorClass(pick.alpha_1y_pct)}`}>
+              {fmtPercent(pick.alpha_1y_pct)}
+            </div>
+          </div>
+          <div>
+            <div className="text-[11px] uppercase tracking-[0.04em] text-[var(--ink-muted)]">P/E · Div</div>
+            <div className="text-[14px] font-medium whitespace-nowrap">
               {pick.pe_ratio !== null ? `${fmtNumber(pick.pe_ratio, 1)}x` : '—'} ·{' '}
               {pick.dividend_yield !== null ? `${fmtNumber(pick.dividend_yield, 1)}%` : '—'}
             </div>
           </div>
           <div>
-            <div className="text-[11px] text-[var(--ink-muted)]">Alpha 1Y</div>
-            <div className={`font-medium ${pctColorClass(pick.alpha_1y_pct)}`}>{fmtPercent(pick.alpha_1y_pct)}</div>
-          </div>
-          <div>
-            <div className="text-[11px] text-[var(--ink-muted)]">Max DD 1Y</div>
-            <div className={`font-medium ${pctColorClass(pick.max_drawdown_1y_pct)}`}>
+            <div className="text-[11px] uppercase tracking-[0.04em] text-[var(--ink-muted)]">Max DD</div>
+            <div className={`text-[14px] font-medium ${pctColorClass(pick.max_drawdown_1y_pct)}`}>
               {fmtPercent(pick.max_drawdown_1y_pct)}
             </div>
           </div>
-          <div>
-            <div className="text-[11px] text-[var(--ink-muted)]">RSI · Cap</div>
-            <div className="font-medium">
-              {fmtNumber(pick.rsi_14, 0)} · {fmtCompactPKR(pick.market_cap).replace('PKR ', '')}
+        </div>
+
+        {/* Score & Actions */}
+        <div className="flex items-center justify-between lg:justify-end gap-4 shrink-0">
+          <div className="lg:text-right">
+            <div className="text-[10px] uppercase tracking-[0.04em] text-[var(--ink-muted)]">Score</div>
+            <div className="text-[20px] font-semibold tabular-nums leading-none">
+              {pick.conviction_score.toFixed(1)}
             </div>
           </div>
-        </div>
-
-        <div className="grid grid-cols-5 gap-2 pt-1">
-          <PillarBar label="Mom" score={pick.momentum_score} />
-          <PillarBar label="Risk" score={pick.risk_score} />
-          <PillarBar label="Value" score={pick.value_income_score} />
-          <PillarBar label="Liq" score={pick.liquidity_scale_score} />
-          <PillarBar label="Trend" score={pick.trend_score} />
-        </div>
-      </div>
-
-      <div className="space-y-2 pt-3 border-t border-[var(--border)]">
-        <ul className="space-y-1 text-[12px] text-[var(--ink)] list-disc list-inside">
-          {pick.reasons.slice(0, 3).map((r, idx) => (
-            <li key={idx}>{r}</li>
-          ))}
-        </ul>
-        {pick.cautions.length > 0 && (
-          <div className="space-y-1 text-[12px] text-[var(--ink-muted)]">
-            {pick.cautions.slice(0, 2).map((c, idx) => (
-              <div key={idx} className="flex items-start gap-1.5">
-                <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-[var(--ink)]" />
-                <span>{c}</span>
-              </div>
-            ))}
+          <div className="flex items-center gap-1.5">
+            <Link
+              to={`/trading?symbol=${encodeURIComponent(pick.symbol)}&mode=paper`}
+              className="terminal-btn-primary h-8 px-3 text-[12px] inline-flex items-center whitespace-nowrap"
+            >
+              Trade
+            </Link>
+            <button
+              type="button"
+              onClick={onToggleCompare}
+              className="terminal-btn h-8 px-2.5 text-[12px] inline-flex items-center gap-1 whitespace-nowrap"
+            >
+              {inCompare ? <Check className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
+              {inCompare ? 'Added' : 'Compare'}
+            </button>
           </div>
-        )}
-        <div className="flex items-center gap-2 pt-1">
-          <Link
-            to={`/trading?symbol=${encodeURIComponent(pick.symbol)}&mode=paper`}
-            className="terminal-btn-primary h-7 px-2.5 text-[12px] inline-flex items-center"
-          >
-            Paper Trade
-          </Link>
-          <button
-            type="button"
-            onClick={onToggleCompare}
-            className="terminal-btn h-7 px-2 text-[12px] inline-flex items-center gap-1"
-          >
-            {inCompare ? <Check className="w-3 h-3" /> : <Plus className="w-3 h-3" />}
-            {inCompare ? 'In Compare' : 'Compare'}
-          </button>
         </div>
       </div>
-    </div>
+
+      {/* Expandable rationale & caution — keeps default view clean & scannable */}
+      <details className="group">
+        <summary className="text-[12px] text-[var(--ink-muted)] hover:text-[var(--ink)] cursor-pointer select-none inline-flex items-center gap-2">
+          <span>Rationale &amp; risks</span>
+          <span className="tabular-nums text-[11px]">
+            · {pick.sector_name} · RSI {fmtNumber(pick.rsi_14, 0)} · Cap {fmtCompactPKR(pick.market_cap).replace('PKR ', '')}
+          </span>
+        </summary>
+        <div className="mt-2.5 pl-3 border-l border-[var(--border)] space-y-2 text-[13px]">
+          <div className="flex flex-wrap gap-x-4 gap-y-1 text-[12px] text-[var(--ink-muted)] tabular-nums">
+            <span>Mom {pick.momentum_score?.toFixed(0) ?? '—'}</span>
+            <span>Risk {pick.risk_score?.toFixed(0) ?? '—'}</span>
+            <span>Value {pick.value_income_score?.toFixed(0) ?? '—'}</span>
+            <span>Liq {pick.liquidity_scale_score?.toFixed(0) ?? '—'}</span>
+            <span>Trend {pick.trend_score?.toFixed(0) ?? '—'}</span>
+          </div>
+          <ul className="space-y-1 text-[var(--ink)] list-disc list-inside">
+            {pick.reasons.slice(0, 3).map((r, idx) => (
+              <li key={idx}>{r}</li>
+            ))}
+          </ul>
+          {pick.cautions.length > 0 && (
+            <div className="space-y-1 text-[12px] text-[var(--ink-muted)]">
+              {pick.cautions.slice(0, 2).map((c, idx) => (
+                <div key={idx} className="flex items-start gap-1.5">
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-[var(--ink)]" />
+                  <span>{c}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </details>
+    </article>
   );
 }
 
@@ -510,20 +497,20 @@ export function PicksPage() {
             />
           </div>
 
-          {/* Top 3 Conviction Spotlight */}
-          <section className="space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+          {/* Top 3 Conviction Spotlight — clean editorial rows, zero grid box */}
+          <section className="space-y-1">
+            <div className="flex flex-wrap items-baseline justify-between gap-2 pb-2 border-b border-[var(--border)]">
               <h2 className="text-[15px] font-semibold">Top 3 — {activeProfile?.label}</h2>
-              <span className="text-[12px] text-[var(--ink-muted)]">
-                Relative score 0–100 across {summary?.qualified_count ?? 0} PSX stocks
+              <span className="text-[12px] text-[var(--ink-muted)] tabular-nums">
+                Out of {summary?.qualified_count ?? 0} stocks
               </span>
             </div>
             {topThree.length === 0 ? (
-              <div className="terminal-panel p-6 text-center text-[13px] text-[var(--ink-muted)]">
+              <div className="py-6 text-center text-[13px] text-[var(--ink-muted)]">
                 No stocks match the current filter combination.
               </div>
             ) : (
-              <div className="terminal-panel grid grid-cols-1 lg:grid-cols-3 overflow-hidden">
+              <div>
                 {topThree.map((pick) => (
                   <SpotlightPanel
                     key={pick.symbol}
@@ -536,8 +523,8 @@ export function PicksPage() {
             )}
           </section>
 
-          {/* 4 Strategy Buckets */}
-          <section className="terminal-panel grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 overflow-hidden">
+          {/* 4 Strategy Buckets — open typographic columns */}
+          <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-x-8 gap-y-5 pt-2">
             {bucketLabels.map((bucket) => {
               const items = data?.spotlight?.[bucket.id] || [];
               const isCurrent = strategy === bucket.id;
@@ -545,29 +532,26 @@ export function PicksPage() {
                 <div
                   key={bucket.id}
                   onClick={() => setStrategy(bucket.id)}
-                  className={`p-3 cursor-pointer border-b xl:border-b-0 sm:odd:border-r xl:border-r last:border-r-0 border-[var(--border)] ${
-                    isCurrent ? 'bg-[var(--surface-hover)]' : 'hover:bg-[var(--surface-hover)]'
+                  className={`pt-2.5 border-t-2 cursor-pointer ${
+                    isCurrent ? 'border-[var(--ink)]' : 'border-[var(--border)] hover:border-[var(--ink-muted)]'
                   }`}
                 >
-                  <div className="flex items-center justify-between mb-2">
-                    <div>
-                      <div className={`text-[13px] ${isCurrent ? 'font-bold' : 'font-semibold'}`}>{bucket.title}</div>
-                      <div className="text-[11px] text-[var(--ink-muted)]">{bucket.subtitle}</div>
-                    </div>
-                    {isCurrent && <span className="text-[11px] font-medium">Active</span>}
+                  <div className="flex items-baseline justify-between mb-2">
+                    <span className={`text-[13px] ${isCurrent ? 'font-bold' : 'font-semibold'}`}>{bucket.title}</span>
+                    {isCurrent && <span className="text-[11px] text-[var(--ink-muted)]">Active</span>}
                   </div>
-                  <div className="divide-y divide-[var(--border)]">
+                  <div className="space-y-1.5">
                     {items.length === 0 ? (
-                      <div className="text-[12px] text-[var(--ink-muted)] py-1">No matches</div>
+                      <div className="text-[12px] text-[var(--ink-muted)]">No matches</div>
                     ) : (
                       items.map((item, idx) => (
                         <div
                           key={item.symbol}
-                          className="flex items-center justify-between gap-2 py-1 text-[13px] tabular-nums"
+                          className="flex items-center justify-between gap-2 text-[13px] tabular-nums"
                           onClick={(e) => e.stopPropagation()}
                         >
                           <div className="flex items-center gap-2 min-w-0">
-                            <span className="text-[11px] text-[var(--ink-muted)]">#{idx + 1}</span>
+                            <span className="text-[11px] text-[var(--ink-muted)] w-4">{idx + 1}</span>
                             <Link to={`/stocks/${encodeURIComponent(item.symbol)}`} className="terminal-link font-medium">
                               {item.symbol}
                             </Link>
