@@ -921,7 +921,8 @@ export function TradingPage() {
           type: 'value',
           gridIndex: 1,
           max: 0,
-          axisLabel: { color: palette.loss, fontSize: 10, formatter: (v: number) => `${v.toFixed(1)}%` },
+          splitNumber: 2,
+          axisLabel: { color: palette.loss, fontSize: 10, formatter: (v: number) => `${v.toFixed(2)}%` },
           splitLine: { lineStyle: { color: gridCol } },
         },
       ],
@@ -976,9 +977,11 @@ export function TradingPage() {
           ].join('<br/>');
         },
       },
-      grid: { left: 54, right: 64, top: 12, bottom: 24 },
+      grid: { left: 56, right: 64, top: 12, bottom: 24 },
       xAxis: {
         type: 'value',
+        min: (v: { min: number }) => (v.min < 0 ? Math.floor(v.min * 1.55) : 0),
+        max: (v: { max: number }) => (v.max > 0 ? Math.ceil(v.max * 1.38) : 0),
         axisLabel: { color: mutedCol, fontSize: 10, formatter: (v: number) => (Math.abs(v) >= 1000 ? `${(v / 1000).toFixed(1)}k` : `${v}`) },
         splitLine: { lineStyle: { color: gridCol } },
       },
