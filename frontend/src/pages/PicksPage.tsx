@@ -2,26 +2,16 @@ import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router-dom';
 import type * as echarts from 'echarts';
-import {
-  AlertTriangle,
-  Award,
-  Check,
-  CheckCircle2,
-  GitCompareArrows,
-  Info,
-  Layers,
-  Plus,
-  RotateCcw,
-  ShieldCheck,
-  TrendingUp,
-} from 'lucide-react';
+import { AlertTriangle, Check, GitCompareArrows, Info, Plus, RotateCcw } from 'lucide-react';
 import { api } from '../api';
 import { DataTable, type TableColumn } from '../components/DataTable';
 import { EChartBox } from '../components/EChartBox';
 import { KpiCard } from '../components/KpiCard';
 import { useAppState } from '../state/AppStateContext';
+import { useTheme } from '../state/ThemeContext';
 import type { PickItem } from '../types';
 import { fmtCompactPKR, fmtNumber, fmtPercent, pctColorClass } from '../utils/format';
+import { chartTooltipStyle, hexAlpha } from '../utils/themeChart';
 
 const LEADERBOARD_COLUMNS: TableColumn[] = [
   { key: 'rank', label: '#', format: 'integer', align: 'right' },
@@ -48,37 +38,22 @@ const LEADERBOARD_COLUMNS: TableColumn[] = [
   { key: 'headline', label: 'Thesis' },
 ];
 
-function verdictClasses(verdict: string): string {
-  switch (verdict) {
-    case 'High Conviction':
-      return 'border-emerald-400/45 bg-emerald-500/15 text-[#58dfb7]';
-    case 'Accumulate':
-      return 'border-sky-400/40 bg-sky-500/15 text-sky-300';
-    case 'Watchlist':
-      return 'border-amber-400/35 bg-amber-500/12 text-amber-200';
-    default:
-      return 'border-[rgba(165,195,205,0.2)] bg-[#142530] text-[#9cb1bb]';
-  }
-}
-
 function PillarBar({ label, score }: { label: string; score: number | null }) {
   const val = score ?? 0;
-  const barColor =
-    val >= 75 ? 'bg-[#48d5ad]' : val >= 55 ? 'bg-sky-400' : val >= 40 ? 'bg-amber-400' : 'bg-rose-400';
   return (
     <div className="space-y-1">
       <div className="flex items-center justify-between text-[11px]">
-        <span className="text-[#8ca3ae]">{label}</span>
-        <span className="font-mono-num text-[#dce8ed] font-medium">{score !== null ? val.toFixed(0) : '—'}</span>
+        <span className="text-[var(--ink-muted)]">{label}</span>
+        <span className="tabular-nums text-[var(--ink)]">{score !== null ? val.toFixed(0) : '—'}</span>
       </div>
-      <div className="h-1.5 rounded-full bg-[#132634] overflow-hidden">
-        <div className={`h-full rounded-full ${barColor}`} style={{ width: `${Math.min(100, Math.max(0, val))}%` }} />
+      <div className="h-1 bg-[var(--border)] overflow-hidden">
+        <div className="h-full bg-[var(--ink)]" style={{ width: `${Math.min(100, Math.max(0, val))}%` }} />
       </div>
     </div>
   );
 }
 
-function SpotlightCard({
+function SpotlightPanel({
   pick,
   inCompare,
   onToggleCompare,
@@ -88,122 +63,77 @@ function SpotlightCard({
   onToggleCompare: () => void;
 }) {
   return (
-    <div className="rounded-xl border border-[rgba(165,195,205,0.16)] bg-gradient-to-br from-[#10222d] to-[#0b1720] p-4 flex flex-col justify-between gap-3.5 shadow-lg">
+    <div className="p-4 flex flex-col justify-between gap-3 border-b lg:border-b-0 lg:border-r last:border-r-0 border-[var(--border)]">
       <div className="space-y-3">
-        {/* Top Row: Rank, Symbol, Score, Compare */}
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center justify-center rounded-md bg-[#48d5ad]/18 border border-[#48d5ad]/35 px-2 py-0.5 text-xs font-bold font-mono-num text-[#58dfb7]">
-                #{pick.rank}
-              </span>
+              <span className="text-[12px] tabular-nums text-[var(--ink-muted)]">#{pick.rank}</span>
               <Link
                 to={`/stocks/${encodeURIComponent(pick.symbol)}`}
-                className="text-lg font-bold tracking-tight text-[#eef5f7] hover:text-[#58dfb7] transition"
+                className="text-[16px] font-semibold terminal-link"
               >
                 {pick.symbol}
               </Link>
-              <span className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${verdictClasses(pick.verdict)}`}>
+              <span className="border border-[var(--border)] rounded px-1.5 py-0.5 text-[11px] text-[var(--ink)]">
                 {pick.verdict}
               </span>
             </div>
-            <div className="text-xs text-[#c7d7de] truncate mt-0.5" title={pick.name}>
+            <div className="text-[12px] text-[var(--ink-muted)] truncate mt-0.5" title={pick.name}>
               {pick.name}
             </div>
-            <div className="flex flex-wrap items-center gap-1.5 mt-1">
-              <Link
-                to={`/sectors/${encodeURIComponent(pick.sector_name)}`}
-                className="text-[11px] text-[#9eb8ff] hover:underline truncate max-w-[220px]"
-              >
+            <div className="text-[12px] mt-0.5">
+              <Link to={`/sectors/${encodeURIComponent(pick.sector_name)}`} className="terminal-link text-[var(--ink-muted)]">
                 {pick.sector_name}
               </Link>
-              {pick.index_tags.slice(0, 3).map((tag) => (
-                <span
-                  key={tag}
-                  className="rounded bg-[#162b38] px-1.5 py-0.2 text-[10px] font-mono-num text-[#9cb1bb]"
-                >
-                  {tag}
-                </span>
-              ))}
+              {pick.index_tags.length > 0 && (
+                <span className="text-[var(--ink-muted)] ml-2 text-[11px]">{pick.index_tags.slice(0, 3).join(' · ')}</span>
+              )}
             </div>
           </div>
 
-          <div className="flex flex-col items-end shrink-0 gap-1.5">
-            <div className="text-right">
-              <div className="text-[10px] uppercase tracking-wider text-[#78909c]">Score</div>
-              <div className="text-2xl font-bold font-mono-num leading-none text-[#58dfb7]">
-                {pick.conviction_score.toFixed(1)}
-              </div>
-            </div>
-            <div className="flex items-center gap-1">
-              <Link
-                to={`/trading?symbol=${encodeURIComponent(pick.symbol)}&mode=paper`}
-                className="h-6 inline-flex items-center gap-1 rounded-md border border-sky-400/35 bg-sky-500/12 px-2 text-[11px] font-medium text-sky-200 hover:bg-sky-500/20 transition"
-                title={`Paper trade ${pick.symbol}`}
-              >
-                Trade
-              </Link>
-              <button
-                type="button"
-                onClick={onToggleCompare}
-                className={`h-6 inline-flex items-center gap-1 rounded-md border px-2 text-[11px] font-medium transition cursor-pointer ${
-                  inCompare
-                    ? 'border-[#48d5ad]/60 bg-[#48d5ad]/20 text-[#58dfb7]'
-                    : 'border-[rgba(165,195,205,0.18)] bg-[#0f1f2a] text-[#9cb1bb] hover:text-white'
-                }`}
-              >
-                {inCompare ? <Check className="w-3 h-3" /> : <Plus className="w-3 h-3" />}
-                Compare
-              </button>
-            </div>
+          <div className="text-right shrink-0">
+            <div className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)]">Score</div>
+            <div className="text-[20px] font-semibold tabular-nums leading-tight">{pick.conviction_score.toFixed(1)}</div>
           </div>
         </div>
 
-        {/* Thesis Headline */}
-        <p className="text-xs font-medium text-[#dce8ed] bg-[#08131b]/70 border border-[rgba(165,195,205,0.1)] rounded-lg px-3 py-2">
-          {pick.headline}
-        </p>
+        <p className="text-[13px] text-[var(--ink)] border-l-2 border-[var(--border)] pl-2.5">{pick.headline}</p>
 
-        {/* Key Numbers Grid */}
-        <div className="grid grid-cols-3 gap-2 text-xs">
-          <div className="rounded-lg bg-[#09151d] px-2.5 py-1.5">
-            <div className="text-[10px] text-[#78909c]">Price (PKR)</div>
-            <div className="font-mono-num font-semibold text-[#eef5f7]">{fmtNumber(pick.price)}</div>
+        <div className="grid grid-cols-3 gap-x-3 gap-y-2 text-[12px] tabular-nums">
+          <div>
+            <div className="text-[11px] text-[var(--ink-muted)]">Price</div>
+            <div className="font-medium">PKR {fmtNumber(pick.price)}</div>
           </div>
-          <div className="rounded-lg bg-[#09151d] px-2.5 py-1.5">
-            <div className="text-[10px] text-[#78909c]">1Y Return</div>
-            <div className={`font-mono-num font-semibold ${pctColorClass(pick.ret_1y_pct)}`}>
-              {fmtPercent(pick.ret_1y_pct)}
-            </div>
+          <div>
+            <div className="text-[11px] text-[var(--ink-muted)]">1Y Return</div>
+            <div className={`font-medium ${pctColorClass(pick.ret_1y_pct)}`}>{fmtPercent(pick.ret_1y_pct)}</div>
           </div>
-          <div className="rounded-lg bg-[#09151d] px-2.5 py-1.5">
-            <div className="text-[10px] text-[#78909c]">P/E · Div</div>
-            <div className="font-mono-num font-semibold text-[#dce8ed]">
+          <div>
+            <div className="text-[11px] text-[var(--ink-muted)]">P/E · Div</div>
+            <div className="font-medium">
               {pick.pe_ratio !== null ? `${fmtNumber(pick.pe_ratio, 1)}x` : '—'} ·{' '}
-              <span className="text-[#48d5ad]">{pick.dividend_yield !== null ? `${fmtNumber(pick.dividend_yield, 1)}%` : '—'}</span>
+              {pick.dividend_yield !== null ? `${fmtNumber(pick.dividend_yield, 1)}%` : '—'}
             </div>
           </div>
-          <div className="rounded-lg bg-[#09151d] px-2.5 py-1.5">
-            <div className="text-[10px] text-[#78909c]">Alpha vs KSE100</div>
-            <div className={`font-mono-num font-semibold ${pctColorClass(pick.alpha_1y_pct)}`}>
-              {fmtPercent(pick.alpha_1y_pct)}
-            </div>
+          <div>
+            <div className="text-[11px] text-[var(--ink-muted)]">Alpha 1Y</div>
+            <div className={`font-medium ${pctColorClass(pick.alpha_1y_pct)}`}>{fmtPercent(pick.alpha_1y_pct)}</div>
           </div>
-          <div className="rounded-lg bg-[#09151d] px-2.5 py-1.5">
-            <div className="text-[10px] text-[#78909c]">Max 1Y DD</div>
-            <div className="font-mono-num font-semibold text-[#ff9c99]">
+          <div>
+            <div className="text-[11px] text-[var(--ink-muted)]">Max DD 1Y</div>
+            <div className={`font-medium ${pctColorClass(pick.max_drawdown_1y_pct)}`}>
               {fmtPercent(pick.max_drawdown_1y_pct)}
             </div>
           </div>
-          <div className="rounded-lg bg-[#09151d] px-2.5 py-1.5">
-            <div className="text-[10px] text-[#78909c]">RSI(14) · Cap</div>
-            <div className="font-mono-num font-semibold text-[#dce8ed]">
+          <div>
+            <div className="text-[11px] text-[var(--ink-muted)]">RSI · Cap</div>
+            <div className="font-medium">
               {fmtNumber(pick.rsi_14, 0)} · {fmtCompactPKR(pick.market_cap).replace('PKR ', '')}
             </div>
           </div>
         </div>
 
-        {/* 5-Pillar Breakdown */}
         <div className="grid grid-cols-5 gap-2 pt-1">
           <PillarBar label="Mom" score={pick.momentum_score} />
           <PillarBar label="Risk" score={pick.risk_score} />
@@ -213,23 +143,37 @@ function SpotlightCard({
         </div>
       </div>
 
-      {/* Bull Reasons & Cautions */}
-      <div className="space-y-2 pt-2 border-t border-[rgba(165,195,205,0.1)] text-[11px]">
-        <div className="space-y-1">
-          {pick.reasons.map((r, idx) => (
-            <div key={idx} className="flex items-start gap-1.5 text-[#c7d7de]">
-              <CheckCircle2 className="w-3.5 h-3.5 text-[#48d5ad] shrink-0 mt-0.5" />
-              <span>{r}</span>
-            </div>
+      <div className="space-y-2 pt-3 border-t border-[var(--border)]">
+        <ul className="space-y-1 text-[12px] text-[var(--ink)] list-disc list-inside">
+          {pick.reasons.slice(0, 3).map((r, idx) => (
+            <li key={idx}>{r}</li>
           ))}
-        </div>
-        <div className="space-y-1">
-          {pick.cautions.map((c, idx) => (
-            <div key={idx} className="flex items-start gap-1.5 text-amber-200/90">
-              <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
-              <span>{c}</span>
-            </div>
-          ))}
+        </ul>
+        {pick.cautions.length > 0 && (
+          <div className="space-y-1 text-[12px] text-[var(--ink-muted)]">
+            {pick.cautions.slice(0, 2).map((c, idx) => (
+              <div key={idx} className="flex items-start gap-1.5">
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-[var(--ink)]" />
+                <span>{c}</span>
+              </div>
+            ))}
+          </div>
+        )}
+        <div className="flex items-center gap-2 pt-1">
+          <Link
+            to={`/trading?symbol=${encodeURIComponent(pick.symbol)}&mode=paper`}
+            className="terminal-btn-primary h-7 px-2.5 text-[12px] inline-flex items-center"
+          >
+            Paper Trade
+          </Link>
+          <button
+            type="button"
+            onClick={onToggleCompare}
+            className="terminal-btn h-7 px-2 text-[12px] inline-flex items-center gap-1"
+          >
+            {inCompare ? <Check className="w-3 h-3" /> : <Plus className="w-3 h-3" />}
+            {inCompare ? 'In Compare' : 'Compare'}
+          </button>
         </div>
       </div>
     </div>
@@ -238,6 +182,7 @@ function SpotlightCard({
 
 export function PicksPage() {
   const { hasInCompare, toggleCompare, addManyToCompare } = useAppState();
+  const { palette } = useTheme();
   const navigate = useNavigate();
 
   const [strategy, setStrategy] = useState('overall');
@@ -286,9 +231,7 @@ export function PicksPage() {
 
   const scatterOption = useMemo<echarts.EChartsCoreOption>(() => {
     if (!picks.length) return {};
-    const valid = picks.filter(
-      (p) => p.volatility_1y_pct !== null && p.ret_1y_pct !== null
-    );
+    const valid = picks.filter((p) => p.volatility_1y_pct !== null && p.ret_1y_pct !== null);
     const seriesByTier: Record<string, Array<{ value: [number, number, number]; pick: PickItem }>> = {
       'High Conviction': [],
       Accumulate: [],
@@ -302,49 +245,46 @@ export function PicksPage() {
         pick: p,
       });
     }
-    const tierColors: Record<string, string> = {
-      'High Conviction': '#48d5ad',
-      Accumulate: '#56b4ff',
-      Watchlist: '#f5b942',
-      Pass: '#6d828d',
+    const tierOpacity: Record<string, number> = {
+      'High Conviction': 0.95,
+      Accumulate: 0.65,
+      Watchlist: 0.38,
+      Pass: 0.18,
     };
+    const mutedCol = hexAlpha(palette.ink, 0.68);
+    const gridCol = hexAlpha(palette.ink, 0.12);
     const kse1y = kse100?.ret_1y_pct;
 
     return {
       tooltip: {
         trigger: 'item',
-        backgroundColor: '#10212b',
-        borderColor: 'rgba(165,195,205,0.24)',
-        textStyle: { color: '#e7f0f3', fontSize: 12 },
+        ...chartTooltipStyle(palette),
         formatter: (params: unknown) => {
           const item = (params as { data?: { pick?: PickItem } })?.data?.pick;
           if (!item) return '';
           return [
-            `<div style="font-weight:700;color:#58dfb7">#${item.rank} ${item.symbol} · Score ${item.conviction_score.toFixed(1)}</div>`,
-            `<div style="color:#c7d7de;margin-bottom:4px">${item.name}</div>`,
-            `<div>1Y Return: <b>${fmtPercent(item.ret_1y_pct)}</b> | Vol: <b>${fmtPercent(item.volatility_1y_pct)}</b></div>`,
-            `<div>Max DD: <b>${fmtPercent(item.max_drawdown_1y_pct)}</b> | P/E: <b>${fmtNumber(item.pe_ratio, 1)}x</b> | Div: <b>${fmtNumber(item.dividend_yield, 1)}%</b></div>`,
-          ].join('');
+            `<b>#${item.rank} ${item.symbol}</b> · Score ${item.conviction_score.toFixed(1)}`,
+            `${item.name}`,
+            `1Y: ${fmtPercent(item.ret_1y_pct)} · Vol: ${fmtPercent(item.volatility_1y_pct)}`,
+            `Max DD: ${fmtPercent(item.max_drawdown_1y_pct)} · P/E: ${fmtNumber(item.pe_ratio, 1)}x · Div: ${fmtNumber(item.dividend_yield, 1)}%`,
+          ].join('<br/>');
         },
       },
-      legend: {
-        top: 0,
-        textStyle: { color: '#9cb1bb', fontSize: 11 },
-      },
-      grid: { left: 54, right: 24, top: 38, bottom: 42 },
+      legend: { top: 0, textStyle: { color: palette.ink, fontSize: 11 } },
+      grid: { left: 52, right: 20, top: 34, bottom: 40 },
       xAxis: {
         name: 'Annualized Volatility (%)',
         nameLocation: 'middle',
-        nameGap: 26,
-        nameTextStyle: { color: '#8ca3ae', fontSize: 11 },
-        axisLabel: { color: '#8ca3ae', formatter: '{value}%' },
-        splitLine: { lineStyle: { color: 'rgba(165,195,205,0.08)' } },
+        nameGap: 24,
+        nameTextStyle: { color: mutedCol, fontSize: 11 },
+        axisLabel: { color: mutedCol, formatter: '{value}%' },
+        splitLine: { lineStyle: { color: gridCol } },
       },
       yAxis: {
         name: '1Y Return (%)',
-        nameTextStyle: { color: '#8ca3ae', fontSize: 11 },
-        axisLabel: { color: '#8ca3ae', formatter: '{value}%' },
-        splitLine: { lineStyle: { color: 'rgba(165,195,205,0.08)' } },
+        nameTextStyle: { color: mutedCol, fontSize: 11 },
+        axisLabel: { color: mutedCol, formatter: '{value}%' },
+        splitLine: { lineStyle: { color: gridCol } },
       },
       series: Object.entries(seriesByTier).map(([tier, pts]) => ({
         name: tier,
@@ -352,12 +292,11 @@ export function PicksPage() {
         data: pts,
         symbolSize: (val: [number, number, number]) => {
           const logCap = Math.log10(Math.max(1e8, val[2] || 1e8));
-          return Math.max(8, Math.min(26, (logCap - 7.8) * 5.5));
+          return Math.max(7, Math.min(22, (logCap - 7.8) * 5));
         },
         itemStyle: {
-          color: tierColors[tier],
-          opacity: tier === 'Pass' ? 0.45 : 0.85,
-          borderColor: '#071118',
+          color: hexAlpha(palette.ink, tierOpacity[tier]),
+          borderColor: palette.bg,
           borderWidth: 1,
         },
         label: {
@@ -367,7 +306,7 @@ export function PicksPage() {
             const pick = (p as { data?: { pick?: PickItem } })?.data?.pick;
             return pick && pick.rank <= 12 ? pick.symbol : '';
           },
-          color: '#dce8ed',
+          color: palette.ink,
           fontSize: 10,
         },
         markLine:
@@ -375,10 +314,10 @@ export function PicksPage() {
             ? {
                 silent: true,
                 symbol: 'none',
-                lineStyle: { color: '#f5b942', type: 'dashed', width: 1.5 },
+                lineStyle: { color: mutedCol, type: 'dashed', width: 1.25 },
                 label: {
                   formatter: `KSE-100 1Y (${fmtPercent(kse1y)})`,
-                  color: '#f5b942',
+                  color: palette.ink,
                   fontSize: 10,
                   position: 'insideEndTop',
                 },
@@ -387,7 +326,7 @@ export function PicksPage() {
             : undefined,
       })),
     };
-  }, [picks, kse100?.ret_1y_pct]);
+  }, [picks, kse100?.ret_1y_pct, palette]);
 
   const bucketLabels: Array<{ id: string; title: string; subtitle: string }> = [
     { id: 'overall', title: 'Overall Conviction', subtitle: 'Balanced 5-pillar leaders' },
@@ -396,36 +335,27 @@ export function PicksPage() {
     { id: 'momentum', title: 'Momentum & Alpha', subtitle: 'Strongest KSE-100 beaters' },
   ];
 
-  return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="text-2xl font-bold tracking-tight text-[#eef5f7] flex items-center gap-2">
-              <Award className="w-6 h-6 text-[#48d5ad]" />
-              Investment Picks
-            </h1>
-            <span className="inline-flex items-center gap-1 rounded-full border border-[#48d5ad]/35 bg-[#48d5ad]/12 px-2.5 py-0.5 text-[11px] font-semibold text-[#66e5c0]">
-              <ShieldCheck className="w-3.5 h-3.5" />
-              100% Deterministic · No AI
-            </span>
-            {isFetching && data && (
-              <span className="rounded-full border border-sky-400/30 bg-sky-500/10 px-2 py-0.5 text-[10px] font-medium text-sky-300">
-                Recalculating…
-              </span>
-            )}
-          </div>
-          <p className="text-xs text-[#8ca3ae] mt-1">
-            Opinionated multi-factor PSX rankings across return alpha, downside risk, valuation &amp; yield, liquidity, and technical trend — with junk/defaulters filtered out.
-          </p>
-        </div>
+  const strategies = data?.strategies || [
+    { id: 'overall', short_label: 'Overall Conviction', label: 'Best Overall Conviction', tagline: '', description: '', weights: { momentum: 0.25, risk_adjusted: 0.22, value_income: 0.23, liquidity_scale: 0.15, trend: 0.15 } },
+    { id: 'compounders', short_label: 'Steady Compounders', label: 'Risk-Adjusted Compounders', tagline: '', description: '', weights: { momentum: 0.2, risk_adjusted: 0.35, value_income: 0.2, liquidity_scale: 0.12, trend: 0.13 } },
+    { id: 'income_value', short_label: 'Dividend & Value', label: 'Dividend & Value Fortress', tagline: '', description: '', weights: { momentum: 0.1, risk_adjusted: 0.18, value_income: 0.45, liquidity_scale: 0.15, trend: 0.12 } },
+    { id: 'momentum', short_label: 'Momentum Leaders', label: 'Momentum & Alpha Leaders', tagline: '', description: '', weights: { momentum: 0.42, risk_adjusted: 0.15, value_income: 0.08, liquidity_scale: 0.15, trend: 0.2 } },
+    { id: 'bluechip', short_label: 'KSE-100 Core', label: 'KSE-100 Core Blue-Chips', tagline: '', description: '', weights: { momentum: 0.22, risk_adjusted: 0.23, value_income: 0.25, liquidity_scale: 0.15, trend: 0.15 } },
+  ];
 
+  return (
+    <div className="space-y-5">
+      {/* Header Meta + Actions */}
+      <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[var(--border)]">
+        <div className="text-[13px] text-[var(--ink-muted)]">
+          Deterministic 5-pillar quantitative rankings (no AI). Defaulters, illiquid, and penny stocks excluded.
+          {isFetching && data && <span className="ml-2 text-[var(--ink)]">Recalculating…</span>}
+        </div>
         <div className="flex items-center gap-2">
           <button
             type="button"
             onClick={resetFilters}
-            className="h-8 inline-flex items-center gap-1.5 rounded-lg border border-[rgba(165,195,205,0.18)] bg-[#0d1922] px-3 text-xs text-[#b8cbd3] hover:text-white cursor-pointer"
+            className="terminal-btn h-8 px-2.5 text-[13px] inline-flex items-center gap-1.5"
           >
             <RotateCcw className="w-3.5 h-3.5" /> Reset
           </button>
@@ -433,33 +363,27 @@ export function PicksPage() {
             type="button"
             disabled={picks.length === 0}
             onClick={compareTopFive}
-            className="h-8 inline-flex items-center gap-1.5 rounded-lg bg-[#48d5ad] px-3 text-xs font-semibold text-[#061318] hover:bg-[#5ee2bc] disabled:opacity-40 cursor-pointer"
+            className="terminal-btn-primary h-8 px-3 text-[13px] inline-flex items-center gap-1.5 disabled:opacity-40"
           >
             <GitCompareArrows className="w-3.5 h-3.5" /> Compare Top 5
           </button>
         </div>
       </div>
 
-      {/* Strategy Lens Selector & Weights */}
-      <div className="rounded-xl border border-[rgba(165,195,205,0.14)] bg-[#0c1821] p-4 space-y-3.5">
-        <div className="flex flex-wrap items-center gap-2">
-          {(data?.strategies || [
-            { id: 'overall', short_label: 'Overall Conviction', label: 'Best Overall Conviction', tagline: '', description: '', weights: { momentum: 0.25, risk_adjusted: 0.22, value_income: 0.23, liquidity_scale: 0.15, trend: 0.15 } },
-            { id: 'compounders', short_label: 'Steady Compounders', label: 'Risk-Adjusted Compounders', tagline: '', description: '', weights: { momentum: 0.2, risk_adjusted: 0.35, value_income: 0.2, liquidity_scale: 0.12, trend: 0.13 } },
-            { id: 'income_value', short_label: 'Dividend & Value', label: 'Dividend & Value Fortress', tagline: '', description: '', weights: { momentum: 0.1, risk_adjusted: 0.18, value_income: 0.45, liquidity_scale: 0.15, trend: 0.12 } },
-            { id: 'momentum', short_label: 'Momentum Leaders', label: 'Momentum & Alpha Leaders', tagline: '', description: '', weights: { momentum: 0.42, risk_adjusted: 0.15, value_income: 0.08, liquidity_scale: 0.15, trend: 0.2 } },
-            { id: 'bluechip', short_label: 'KSE-100 Core', label: 'KSE-100 Core Blue-Chips', tagline: '', description: '', weights: { momentum: 0.22, risk_adjusted: 0.23, value_income: 0.25, liquidity_scale: 0.15, trend: 0.15 } },
-          ]).map((prof) => {
+      {/* Strategy Tabs & Filter Bar */}
+      <div className="space-y-3">
+        <div className="flex flex-wrap border-b border-[var(--border)]">
+          {strategies.map((prof) => {
             const active = strategy === prof.id;
             return (
               <button
                 key={prof.id}
                 type="button"
                 onClick={() => setStrategy(prof.id)}
-                className={`h-8 rounded-lg px-3 text-xs font-medium transition cursor-pointer border ${
+                className={`h-9 px-3 text-[13px] border-b-2 cursor-pointer whitespace-nowrap ${
                   active
-                    ? 'bg-[#48d5ad] text-[#061318] border-[#48d5ad] font-semibold'
-                    : 'bg-[#09141c] text-[#b8cbd3] border-[rgba(165,195,205,0.16)] hover:text-white hover:border-[#48d5ad]/40'
+                    ? 'border-[var(--ink)] text-[var(--ink)] font-semibold'
+                    : 'border-transparent text-[var(--ink-muted)] hover:text-[var(--ink)]'
                 }`}
               >
                 {prof.short_label}
@@ -469,28 +393,23 @@ export function PicksPage() {
         </div>
 
         {activeProfile && (
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs bg-[#081219] border border-[rgba(165,195,205,0.08)] rounded-lg px-3 py-2">
-            <span className="text-[#c7d7de]">{activeProfile.description}</span>
-            <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono-num text-[#8ca3ae]">
-              <span>Mom {(activeProfile.weights.momentum * 100).toFixed(0)}%</span>
-              <span>·</span>
-              <span>Risk {(activeProfile.weights.risk_adjusted * 100).toFixed(0)}%</span>
-              <span>·</span>
-              <span>Value {(activeProfile.weights.value_income * 100).toFixed(0)}%</span>
-              <span>·</span>
-              <span>Liq {(activeProfile.weights.liquidity_scale * 100).toFixed(0)}%</span>
-              <span>·</span>
-              <span>Trend {(activeProfile.weights.trend * 100).toFixed(0)}%</span>
-            </div>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-[var(--ink-muted)]">
+            <span>{activeProfile.description}</span>
+            <span className="tabular-nums">
+              Mom {(activeProfile.weights.momentum * 100).toFixed(0)}% · Risk{' '}
+              {(activeProfile.weights.risk_adjusted * 100).toFixed(0)}% · Value{' '}
+              {(activeProfile.weights.value_income * 100).toFixed(0)}% · Liq{' '}
+              {(activeProfile.weights.liquidity_scale * 100).toFixed(0)}% · Trend{' '}
+              {(activeProfile.weights.trend * 100).toFixed(0)}%
+            </span>
           </div>
         )}
 
-        {/* Universe Filters */}
-        <div className="flex flex-wrap items-center gap-3 pt-1 text-xs">
+        <div className="flex flex-wrap items-center gap-2 text-[13px]">
           <select
             value={sector}
             onChange={(e) => setSector(e.target.value)}
-            className="h-8 rounded-lg border border-[rgba(165,195,205,0.18)] bg-[#09141c] px-2.5 text-[#e7f0f3]"
+            className="terminal-input h-8 px-2"
           >
             <option value="">All sectors</option>
             {(data?.available_sectors || []).map((s) => (
@@ -503,32 +422,30 @@ export function PicksPage() {
           <select
             value={minMarketCap}
             onChange={(e) => setMinMarketCap(Number(e.target.value))}
-            className="h-8 rounded-lg border border-[rgba(165,195,205,0.18)] bg-[#09141c] px-2.5 text-[#e7f0f3]"
+            className="terminal-input h-8 px-2"
           >
-            <option value={0}>Cap ≥ PKR 500M (Investable)</option>
-            <option value={5_000_000_000}>Cap ≥ PKR 5B (Mid &amp; Large)</option>
-            <option value={25_000_000_000}>Cap ≥ PKR 25B (Large Cap)</option>
+            <option value={0}>Cap ≥ PKR 500M</option>
+            <option value={5_000_000_000}>Cap ≥ PKR 5B</option>
+            <option value={25_000_000_000}>Cap ≥ PKR 25B</option>
           </select>
 
           <button
             type="button"
             onClick={() => setShariahOnly((v) => !v)}
-            className={`h-8 rounded-lg border px-2.5 text-xs font-medium transition cursor-pointer ${
-              shariahOnly
-                ? 'border-[#48d5ad]/60 bg-[#48d5ad]/15 text-[#66e5c0]'
-                : 'border-[rgba(165,195,205,0.18)] bg-[#09141c] text-[#9cb1bb] hover:text-white'
+            aria-pressed={shariahOnly}
+            className={`h-8 px-2.5 rounded border text-[13px] cursor-pointer ${
+              shariahOnly ? 'border-[var(--ink)] bg-[var(--ink)] text-[var(--bg)] font-medium' : 'border-[var(--border)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
             }`}
           >
-            Shariah Only (KMI)
+            Shariah (KMI)
           </button>
 
           <button
             type="button"
             onClick={() => setKse100Only((v) => !v)}
-            className={`h-8 rounded-lg border px-2.5 text-xs font-medium transition cursor-pointer ${
-              kse100Only
-                ? 'border-[#48d5ad]/60 bg-[#48d5ad]/15 text-[#66e5c0]'
-                : 'border-[rgba(165,195,205,0.18)] bg-[#09141c] text-[#9cb1bb] hover:text-white'
+            aria-pressed={kse100Only}
+            className={`h-8 px-2.5 rounded border text-[13px] cursor-pointer ${
+              kse100Only ? 'border-[var(--ink)] bg-[var(--ink)] text-[var(--bg)] font-medium' : 'border-[var(--border)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
             }`}
           >
             KSE-100 Only
@@ -537,13 +454,12 @@ export function PicksPage() {
           <button
             type="button"
             onClick={() => setExcludeOverbought((v) => !v)}
-            className={`h-8 rounded-lg border px-2.5 text-xs font-medium transition cursor-pointer ${
-              excludeOverbought
-                ? 'border-[#48d5ad]/60 bg-[#48d5ad]/15 text-[#66e5c0]'
-                : 'border-[rgba(165,195,205,0.18)] bg-[#09141c] text-[#9cb1bb] hover:text-white'
+            aria-pressed={excludeOverbought}
+            className={`h-8 px-2.5 rounded border text-[13px] cursor-pointer ${
+              excludeOverbought ? 'border-[var(--ink)] bg-[var(--ink)] text-[var(--bg)] font-medium' : 'border-[var(--border)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
             }`}
           >
-            Skip Overbought (RSI ≤ 72)
+            RSI ≤ 72
           </button>
         </div>
       </div>
@@ -552,74 +468,78 @@ export function PicksPage() {
         <div className="space-y-4">
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
             {[1, 2, 3, 4].map((i) => (
-              <div key={i} className="h-24 rounded-xl bg-[#10202b] animate-pulse" />
+              <div key={i} className="h-20 terminal-panel animate-pulse" />
             ))}
           </div>
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-            {[1, 2, 3].map((i) => (
-              <div key={i} className="h-80 rounded-xl bg-[#10202b] animate-pulse" />
-            ))}
-          </div>
+          <div className="h-72 terminal-panel animate-pulse" />
         </div>
       ) : error && !data ? (
-        <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-6 text-sm text-rose-200">
-          {error instanceof Error ? error.message : 'Failed to load investment picks.'}
+        <div className="terminal-panel p-4 flex items-center gap-2 text-[14px]">
+          <AlertTriangle className="w-4 h-4 shrink-0" />
+          <span>{error instanceof Error ? error.message : 'Failed to load investment picks.'}</span>
         </div>
       ) : data?.empty ? (
-        <div className="rounded-xl border border-[rgba(165,195,205,0.14)] bg-[#0c1821] p-8 text-center text-sm text-[#8ca3ae]">
+        <div className="terminal-panel p-6 text-center text-[13px] text-[var(--ink-muted)]">
           No qualifying equities available in the local snapshot yet.
         </div>
       ) : (
         <>
           {/* KPI Strip */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="grid grid-cols-2 lg:grid-cols-4 border border-[var(--border)] rounded overflow-hidden">
+            <div className="border-r border-b lg:border-b-0 border-[var(--border)]">
+              <KpiCard
+                flat
+                label="Investable Universe"
+                value={`${summary?.filtered_count ?? 0} / ${summary?.qualified_count ?? 0}`}
+                subtext={`Excluded ${summary?.excluded_non_compliant ?? 0} NC · ${summary?.excluded_corp_action ?? 0} corp · ${summary?.excluded_penny_or_illiquid ?? 0} illiq`}
+              />
+            </div>
+            <div className="lg:border-r border-b lg:border-b-0 border-[var(--border)]">
+              <KpiCard
+                flat
+                label="High Conviction (≥74)"
+                value={`${summary?.high_conviction_count ?? 0}`}
+                subtext={`+${summary?.accumulate_count ?? 0} Accumulate (62–73.9)`}
+              />
+            </div>
+            <div className="border-r border-[var(--border)]">
+              <KpiCard
+                flat
+                label="KSE-100 (1Y)"
+                value={fmtPercent(kse100?.ret_1y_pct)}
+                delta={kse100?.ret_1y_pct}
+                deltaText={`3M ${fmtPercent(kse100?.ret_3m_pct)} · 6M ${fmtPercent(kse100?.ret_6m_pct)}`}
+              />
+            </div>
             <KpiCard
-              label="Clean Investable Universe"
-              value={`${summary?.filtered_count ?? 0} / ${summary?.qualified_count ?? 0}`}
-              subtext={`Screened out ${summary?.excluded_non_compliant ?? 0} NC · ${summary?.excluded_corp_action ?? 0} corp-action · ${summary?.excluded_penny_or_illiquid ?? 0} penny/illiquid`}
-            />
-            <KpiCard
-              label="High Conviction (≥74)"
-              value={`${summary?.high_conviction_count ?? 0} Picks`}
-              subtext={`+ ${summary?.accumulate_count ?? 0} Accumulate (62–73.9)`}
-            />
-            <KpiCard
-              label="KSE-100 Benchmark (1Y)"
-              value={fmtPercent(kse100?.ret_1y_pct)}
-              delta={kse100?.ret_1y_pct}
-              deltaText={`3M ${fmtPercent(kse100?.ret_3m_pct)} · 6M ${fmtPercent(kse100?.ret_6m_pct)}`}
-            />
-            <KpiCard
-              label="Top Leading Sector"
+              flat
+              label="Leading Sector"
               value={topSector ? topSector.sector : '—'}
               delta={topSector?.avg_ret_1y_pct ?? undefined}
               deltaText={
                 topSector
-                  ? `Avg Score ${fmtNumber(topSector.avg_conviction, 1)} · 1Y ${fmtPercent(topSector.avg_ret_1y_pct)}`
+                  ? `Score ${fmtNumber(topSector.avg_conviction, 1)} · 1Y ${fmtPercent(topSector.avg_ret_1y_pct)}`
                   : undefined
               }
             />
           </div>
 
           {/* Top 3 Conviction Spotlight */}
-          <section className="space-y-3">
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-[#eef5f7] flex items-center gap-2">
-                <TrendingUp className="w-4 h-4 text-[#48d5ad]" />
-                Top 3 Conviction Ideas — {activeProfile?.label}
-              </h2>
-              <span className="text-xs text-[#8ca3ae]">
-                Scored 0–100 relative to {summary?.qualified_count ?? 0} investable PSX stocks
+          <section className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-[15px] font-semibold">Top 3 — {activeProfile?.label}</h2>
+              <span className="text-[12px] text-[var(--ink-muted)]">
+                Relative score 0–100 across {summary?.qualified_count ?? 0} PSX stocks
               </span>
             </div>
             {topThree.length === 0 ? (
-              <div className="rounded-xl border border-[rgba(165,195,205,0.14)] bg-[#0c1821] p-6 text-center text-xs text-[#8ca3ae]">
-                No stocks match the current filter combination. Try widening Sector, Market Cap, or RSI filters.
+              <div className="terminal-panel p-6 text-center text-[13px] text-[var(--ink-muted)]">
+                No stocks match the current filter combination.
               </div>
             ) : (
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+              <div className="terminal-panel grid grid-cols-1 lg:grid-cols-3 overflow-hidden">
                 {topThree.map((pick) => (
-                  <SpotlightCard
+                  <SpotlightPanel
                     key={pick.symbol}
                     pick={pick}
                     inCompare={hasInCompare('stock', pick.symbol)}
@@ -630,8 +550,8 @@ export function PicksPage() {
             )}
           </section>
 
-          {/* 4 Investment Style Buckets */}
-          <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+          {/* 4 Strategy Buckets */}
+          <section className="terminal-panel grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 overflow-hidden">
             {bucketLabels.map((bucket) => {
               const items = data?.spotlight?.[bucket.id] || [];
               const isCurrent = strategy === bucket.id;
@@ -639,48 +559,37 @@ export function PicksPage() {
                 <div
                   key={bucket.id}
                   onClick={() => setStrategy(bucket.id)}
-                  className={`rounded-xl border p-3.5 transition cursor-pointer ${
-                    isCurrent
-                      ? 'border-[#48d5ad]/50 bg-[#0f222d]'
-                      : 'border-[rgba(165,195,205,0.14)] bg-[#0c1821] hover:border-[#48d5ad]/35'
+                  className={`p-3 cursor-pointer border-b xl:border-b-0 sm:odd:border-r xl:border-r last:border-r-0 border-[var(--border)] ${
+                    isCurrent ? 'bg-[var(--surface-hover)]' : 'hover:bg-[var(--surface-hover)]'
                   }`}
                 >
                   <div className="flex items-center justify-between mb-2">
                     <div>
-                      <div className="text-xs font-semibold text-[#eef5f7]">{bucket.title}</div>
-                      <div className="text-[11px] text-[#78909c]">{bucket.subtitle}</div>
+                      <div className={`text-[13px] ${isCurrent ? 'font-bold' : 'font-semibold'}`}>{bucket.title}</div>
+                      <div className="text-[11px] text-[var(--ink-muted)]">{bucket.subtitle}</div>
                     </div>
-                    {isCurrent && (
-                      <span className="text-[10px] font-semibold text-[#58dfb7] bg-[#48d5ad]/15 px-1.5 py-0.5 rounded">
-                        Active
-                      </span>
-                    )}
+                    {isCurrent && <span className="text-[11px] font-medium">Active</span>}
                   </div>
-                  <div className="space-y-1.5">
+                  <div className="divide-y divide-[var(--border)]">
                     {items.length === 0 ? (
-                      <div className="text-[11px] text-[#78909c]">No matches</div>
+                      <div className="text-[12px] text-[var(--ink-muted)] py-1">No matches</div>
                     ) : (
                       items.map((item, idx) => (
                         <div
                           key={item.symbol}
-                          className="flex items-center justify-between gap-2 rounded-lg bg-[#08131b] px-2.5 py-1.5 text-xs"
+                          className="flex items-center justify-between gap-2 py-1 text-[13px] tabular-nums"
                           onClick={(e) => e.stopPropagation()}
                         >
                           <div className="flex items-center gap-2 min-w-0">
-                            <span className="font-mono-num text-[11px] text-[#78909c]">#{idx + 1}</span>
-                            <Link
-                              to={`/stocks/${encodeURIComponent(item.symbol)}`}
-                              className="font-semibold text-[#58dfb7] hover:underline"
-                            >
+                            <span className="text-[11px] text-[var(--ink-muted)]">#{idx + 1}</span>
+                            <Link to={`/stocks/${encodeURIComponent(item.symbol)}`} className="terminal-link font-medium">
                               {item.symbol}
                             </Link>
-                            <span className={`font-mono-num text-[11px] ${pctColorClass(item.ret_1y_pct)}`}>
+                            <span className={`text-[12px] ${pctColorClass(item.ret_1y_pct)}`}>
                               {fmtPercent(item.ret_1y_pct, 1)}
                             </span>
                           </div>
-                          <span className="font-mono-num font-semibold text-[#e7f0f3]">
-                            {(item.bucket_score ?? item.conviction_score).toFixed(1)}
-                          </span>
+                          <span className="font-medium">{(item.bucket_score ?? item.conviction_score).toFixed(1)}</span>
                         </div>
                       ))
                     )}
@@ -690,44 +599,39 @@ export function PicksPage() {
             })}
           </section>
 
-          {/* Risk vs Return Scatter + Sector Leadership */}
+          {/* Risk vs Return Scatter + Leading Sectors */}
           <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
             <div className="xl:col-span-2">
               <EChartBox
-                title="Risk vs. 1Y Return Landscape (Top 120 Ranked)"
-                subtitle="Top-left = highest return with lowest volatility · Bubble size = Market Cap · Click a point to open stock"
+                title="Risk vs. 1Y Return (Top 120)"
+                subtitle="Top-left = highest return with lowest volatility · Click a point to open stock"
                 height={360}
                 option={scatterOption}
                 filename="psx-picks-risk-return"
                 onPointClick={(params) => {
                   const pick = (params?.data as { pick?: PickItem } | undefined)?.pick;
-                  if (pick?.symbol) {
-                    navigate(`/stocks/${encodeURIComponent(pick.symbol)}`);
-                  }
+                  if (pick?.symbol) navigate(`/stocks/${encodeURIComponent(pick.symbol)}`);
                 }}
               />
             </div>
 
-            <div className="rounded-xl border border-[rgba(165,195,205,0.14)] bg-[#0c1821] flex flex-col overflow-hidden">
-              <div className="px-4 py-3 border-b border-[rgba(165,195,205,0.1)] flex items-center justify-between">
+            <div className="terminal-panel flex flex-col overflow-hidden">
+              <div className="px-3 py-2.5 border-b border-[var(--border)] flex items-center justify-between">
                 <div>
-                  <h3 className="text-sm font-semibold text-[#eef5f7] flex items-center gap-1.5">
-                    <Layers className="w-4 h-4 text-[#9eb8ff]" />
-                    Leading Sectors by Score
-                  </h3>
-                  <p className="text-[11px] text-[#8ca3ae]">Click a sector to filter the leaderboard</p>
+                  <h3 className="text-[13px] font-semibold">Leading Sectors by Score</h3>
+                  <p className="text-[11px] text-[var(--ink-muted)]">Click to filter leaderboard</p>
                 </div>
                 {sector && (
                   <button
                     type="button"
                     onClick={() => setSector('')}
-                    className="text-[11px] text-[#48d5ad] hover:underline cursor-pointer"
+                    className="terminal-link text-[12px] cursor-pointer"
                   >
                     Clear
                   </button>
                 )}
               </div>
-              <div className="flex-1 overflow-y-auto max-h-[340px] divide-y divide-[rgba(165,195,205,0.06)]">
+              <div className="flex-1 overflow-y-auto max-h-[340px] divide-y divide-[var(--border)]">
                 {(data?.sector_leaders || []).slice(0, 14).map((sec) => {
                   const active = sector === sec.sector;
                   return (
@@ -735,20 +639,20 @@ export function PicksPage() {
                       key={sec.sector}
                       type="button"
                       onClick={() => setSector(active ? '' : sec.sector)}
-                      className={`w-full flex items-center justify-between gap-2 px-4 py-2 text-left text-xs transition cursor-pointer ${
-                        active ? 'bg-[#48d5ad]/14' : 'hover:bg-[#11232f]'
+                      className={`w-full flex items-center justify-between gap-2 px-3 py-2 text-left text-[13px] cursor-pointer ${
+                        active ? 'bg-[var(--surface-hover)] font-medium' : 'hover:bg-[var(--surface-hover)]'
                       }`}
                     >
                       <div className="min-w-0">
-                        <div className="font-medium text-[#e7f0f3] truncate">{sec.sector}</div>
-                        <div className="text-[10px] text-[#78909c]">
+                        <div className="truncate">{sec.sector}</div>
+                        <div className="text-[11px] text-[var(--ink-muted)] tabular-nums">
                           {sec.stocks} stocks · Div {sec.avg_div_yield_pct !== null ? `${fmtNumber(sec.avg_div_yield_pct, 1)}%` : '—'}
                         </div>
                       </div>
-                      <div className="text-right shrink-0 font-mono-num">
-                        <div className="font-semibold text-[#58dfb7]">{fmtNumber(sec.avg_conviction, 1)}</div>
-                        <div className={`text-[10px] ${pctColorClass(sec.avg_ret_1y_pct)}`}>
-                          {fmtPercent(sec.avg_ret_1y_pct, 1)} 1Y
+                      <div className="text-right shrink-0 tabular-nums">
+                        <div className="font-medium">{fmtNumber(sec.avg_conviction, 1)}</div>
+                        <div className={`text-[11px] ${pctColorClass(sec.avg_ret_1y_pct)}`}>
+                          {fmtPercent(sec.avg_ret_1y_pct, 1)}
                         </div>
                       </div>
                     </button>
@@ -760,7 +664,7 @@ export function PicksPage() {
 
           {/* Full Scored Leaderboard */}
           <DataTable
-            title={`Full Conviction Leaderboard — ${activeProfile?.short_label ?? 'Ranked'}`}
+            title={`Conviction Leaderboard — ${activeProfile?.short_label ?? 'Ranked'}`}
             subtitle={`${picks.length.toLocaleString()} ranked PSX equities`}
             rows={picks}
             columns={LEADERBOARD_COLUMNS}
@@ -770,14 +674,11 @@ export function PicksPage() {
             filename={`psx-investment-picks-${strategy}`}
           />
 
-          {/* Transparent Methodology Footer */}
-          <div className="rounded-xl border border-[rgba(165,195,205,0.12)] bg-[#09141c] px-4 py-3 text-xs text-[#8ca3ae] flex items-start gap-2.5">
-            <Info className="w-4 h-4 text-[#48d5ad] shrink-0 mt-0.5" />
-            <div className="space-y-1">
-              <div className="font-semibold text-[#c7d7de]">
-                How rankings work (pure quantitative math, zero AI)
-              </div>
-              <p>{data?.methodology_note}</p>
+          {/* Methodology */}
+          <div className="terminal-panel px-3 py-2.5 text-[12px] text-[var(--ink-muted)] flex items-start gap-2">
+            <Info className="w-4 h-4 shrink-0 mt-0.5 text-[var(--ink)]" />
+            <div>
+              <strong className="text-[var(--ink)]">Methodology (deterministic, zero AI):</strong> {data?.methodology_note}
             </div>
           </div>
         </>
