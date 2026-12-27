@@ -8,6 +8,7 @@ import { AiAnalystPanel } from '../components/AiAnalystPanel';
 import { DataTable, type TableColumn } from '../components/DataTable';
 import { EChartBox } from '../components/EChartBox';
 import { KpiCard } from '../components/KpiCard';
+import { MonitorButton } from '../components/MonitorButton';
 import { useAppState } from '../state/AppStateContext';
 import { useTheme } from '../state/ThemeContext';
 import { fmtCompactNumber, fmtCompactPKR, fmtNumber, fmtPercent, pctColorClass } from '../utils/format';
@@ -430,6 +431,7 @@ export function StockViewPage() {
           >
             <Plus className="w-3.5 h-3.5" /> Trade {data.symbol}
           </Link>
+          <MonitorButton symbol={data.symbol} />
           <button
             type="button"
             onClick={() => toggleCompare('stock', data.symbol)}

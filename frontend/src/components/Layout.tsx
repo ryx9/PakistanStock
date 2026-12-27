@@ -19,6 +19,7 @@ import {
   PanelLeftOpen,
   RefreshCw,
   Search,
+  Star,
   Sun,
   Trash2,
   Wallet,
@@ -52,6 +53,7 @@ const NAV_GROUPS: Array<{ title: string; items: NavEntry[] }> = [
     title: 'Research',
     items: [
       { to: '/picks', label: 'Top Picks', icon: Award },
+      { to: '/watchlist', label: 'Monitor', icon: Star },
       { to: '/screener', label: 'Screener', icon: Filter },
       { to: '/compare', label: 'Compare', icon: GitCompareArrows },
     ],
@@ -77,6 +79,7 @@ const MOBILE_PRIMARY: NavEntry[] = [
 ];
 
 const MOBILE_MORE_LINKS: NavEntry[] = [
+  { to: '/watchlist', label: 'Monitor', icon: Star },
   { to: '/map', label: 'Map', icon: Grid2x2 },
   { to: '/sectors', label: 'Sectors', icon: Layers, matchPrefix: '/sectors' },
   { to: '/compare', label: 'Compare', icon: GitCompareArrows },
@@ -115,6 +118,7 @@ function getPageTitle(pathname: string): string {
     return sym ? sym.toUpperCase() : 'Stock';
   }
   if (pathname.startsWith('/picks')) return 'Top Picks';
+  if (pathname.startsWith('/watchlist')) return 'Monitor';
   if (pathname.startsWith('/screener')) return 'Screener';
   if (pathname.startsWith('/compare')) return 'Compare';
   if (pathname.startsWith('/trading')) return 'Paper & Trades';

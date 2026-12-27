@@ -53,6 +53,8 @@ from pakistan_stock.monitoring import (
     add_announcement,
     add_watchlist_symbol,
     create_alert_rule,
+    create_stock_note,
+    delete_stock_note,
     delete_watchlist_symbol,
     evaluate_alerts,
     evaluate_pre_trade_risk,
@@ -60,11 +62,13 @@ from pakistan_stock.monitoring import (
     list_alert_events,
     list_alert_rules,
     list_announcements,
+    list_stock_notes,
     list_theses,
     list_watchlist,
     retry_failed_alerts,
     save_thesis,
     update_risk_settings,
+    update_stock_note,
 )
 from pakistan_stock.red_flags import (
     evaluate_red_flags,
@@ -2946,9 +2950,94 @@ class ThesisWriteRequest(BaseModel):
     status: Literal["active", "achieved", "invalidated", "closed"] = "active"
 
 
+class StockNoteCreateRequest(BaseModel):
+    symbol: str
+    title: str = ""
+    content: str = ""
+
+
+class StockNoteUpdateRequest(BaseModel):
+    title: str | None = None
+    content: str | None = None
+
+
 @app.get("/api/watchlist")
 def api_list_watchlist() -> dict[str, Any]:
     return {"items": list_watchlist(db_path=_db_path())}
+
+
+@app.get("/api/watchlist/enriched")
+def api_list_watchlist_enriched() -> dict[str, Any]:
+    db = _db_path()
+    items = list_watchlist(db_path=db)
+    notes = list_stock_notes(db_path=db)
+    note_counts: dict[str, int] = {}
+    for n in notes:
+        s = str(n.get("symbol", "")).upper()
+        note_counts[s] = note_counts.get(s, 0) + 1
+    market_df = load_latest_market_snapshot(db)
+    snap_by_sym: dict[str, dict[str, Any]] = {}
+    if not market_df.empty and "symbol" in market_df.columns:
+        for rec in market_df.to_dict(orient="records"):
+            sym = str(rec.get("symbol", "")).upper()
+            if sym:
+                snap_by_sym[sym] = rec
+    enriched: list[dict[str, Any]] = []
+    for item in items:
+        sym = str(item.get("symbol", "")).upper()
+        snap = snap_by_sym.get(sym, {})
+
+        def _clean_num(val: Any) -> float | None:
+            try:
+                f = float(val)
+                return f if math.isfinite(f) else None
+            except (TypeError, ValueError):
+                return None
+
+        raw_name = snap.get("name")
+        raw_sec = snap.get("sector_name") or snap.get("sector")
+        enriched.append({
+            "symbol": sym,
+            "notes": item.get("notes", ""),
+            "added_at": item.get("added_at", ""),
+            "note_count": note_counts.get(sym, 0),
+            "name": str(raw_name) if raw_name is not None and pd.notna(raw_name) else "",
+            "sector_name": str(raw_sec) if raw_sec is not None and pd.notna(raw_sec) else "",
+            "price": _clean_num(snap.get("price") or snap.get("close")),
+            "change_pct": _clean_num(snap.get("change_pct")),
+            "market_cap": _clean_num(snap.get("market_cap")),
+            "pe_ratio": _clean_num(snap.get("pe_ratio")),
+            "dividend_yield": _clean_num(snap.get("dividend_yield")),
+        })
+    return {"items": enriched}
+
+
+@app.get("/api/notes")
+def api_list_notes(symbol: str = "") -> dict[str, Any]:
+    return {"notes": list_stock_notes(symbol=symbol, db_path=_db_path())}
+
+
+@app.post("/api/notes", status_code=201)
+def api_create_note(payload: StockNoteCreateRequest) -> dict[str, Any]:
+    try:
+        return {"note": create_stock_note(payload.symbol, payload.title, payload.content, db_path=_db_path())}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.put("/api/notes/{note_id}")
+def api_update_note(note_id: int, payload: StockNoteUpdateRequest) -> dict[str, Any]:
+    try:
+        return {"note": update_stock_note(note_id, payload.title, payload.content, db_path=_db_path())}
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.delete("/api/notes/{note_id}")
+def api_delete_note(note_id: int) -> dict[str, Any]:
+    return {"deleted": delete_stock_note(note_id, db_path=_db_path())}
 
 
 @app.post("/api/watchlist", status_code=201)

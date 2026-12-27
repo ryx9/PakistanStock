@@ -11,6 +11,7 @@ import { ScreenerPage } from './pages/ScreenerPage';
 import { SectorsPage } from './pages/SectorsPage';
 import { StockViewPage } from './pages/StockViewPage';
 import { TradingPage } from './pages/TradingPage';
+import { WatchlistPage } from './pages/WatchlistPage';
 import { AppStateProvider } from './state/AppStateContext';
 import { ThemeProvider } from './state/ThemeContext';
 
@@ -37,6 +38,7 @@ export function App() {
             <Routes>
               <Route path="/" element={<MarketOverviewPage />} />
               <Route path="/picks" element={<PicksPage />} />
+              <Route path="/watchlist" element={<WatchlistPage />} />
               <Route path="/trading" element={<TradingPage />} />
               <Route path="/ops" element={<OpsPage />} />
               <Route path="/map" element={<MarketMapPage />} />

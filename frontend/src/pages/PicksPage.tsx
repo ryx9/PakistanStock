@@ -7,6 +7,7 @@ import { api } from '../api';
 import { DataTable, type TableColumn } from '../components/DataTable';
 import { EChartBox } from '../components/EChartBox';
 import { KpiCard } from '../components/KpiCard';
+import { MonitorButton } from '../components/MonitorButton';
 import { useAppState } from '../state/AppStateContext';
 import { useTheme } from '../state/ThemeContext';
 import type { PickItem } from '../types';
@@ -112,6 +113,7 @@ function SpotlightPanel({
             </div>
           </div>
           <div className="flex items-center gap-1.5">
+            <MonitorButton symbol={pick.symbol} compact />
             <Link
               to={`/trading?symbol=${encodeURIComponent(pick.symbol)}&mode=paper`}
               className="terminal-btn-primary h-8 px-3 text-[12px] inline-flex items-center whitespace-nowrap"

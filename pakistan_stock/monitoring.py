@@ -89,6 +89,16 @@ def ensure_monitoring_tables(db_path: str | Path = DEFAULT_DB_PATH) -> None:
                 updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             );
             CREATE INDEX IF NOT EXISTS idx_thesis_sym ON trade_theses(symbol, status);
+
+            CREATE TABLE IF NOT EXISTS stock_notes (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                symbol TEXT NOT NULL COLLATE NOCASE,
+                title TEXT NOT NULL DEFAULT '',
+                content TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            );
+            CREATE INDEX IF NOT EXISTS idx_stock_notes_sym ON stock_notes(symbol, updated_at DESC);
             """
         )
 
@@ -220,6 +230,81 @@ def delete_watchlist_symbol(symbol: str, db_path: str | Path = DEFAULT_DB_PATH) 
     ensure_monitoring_tables(db_path)
     with connect(db_path) as conn:
         cur = conn.execute("DELETE FROM watchlist WHERE UPPER(symbol)=?", (symbol.strip().upper(),))
+    return cur.rowcount > 0
+
+
+# ---- Stock Notes (rich Markdown notes per monitored/favorited symbol) ----
+
+def list_stock_notes(symbol: str = "", db_path: str | Path = DEFAULT_DB_PATH) -> list[dict[str, Any]]:
+    ensure_monitoring_tables(db_path)
+    sym = symbol.strip().upper()
+    with connect(db_path) as conn:
+        if sym:
+            rows = conn.execute(
+                "SELECT * FROM stock_notes WHERE UPPER(symbol)=? ORDER BY updated_at DESC, id DESC",
+                (sym,),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM stock_notes ORDER BY updated_at DESC, id DESC"
+            ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def create_stock_note(
+    symbol: str,
+    title: str = "",
+    content: str = "",
+    db_path: str | Path = DEFAULT_DB_PATH,
+) -> dict[str, Any]:
+    ensure_monitoring_tables(db_path)
+    sym = symbol.strip().upper()
+    if not sym:
+        raise ValueError("Symbol cannot be empty.")
+    clean_title = title.strip()
+    clean_content = content
+    if not clean_title and not clean_content.strip():
+        raise ValueError("Note title or content is required.")
+    now = _now_iso()
+    with connect(db_path) as conn:
+        # Ensure the symbol is also in watchlist/favorites when adding a note.
+        conn.execute("INSERT OR IGNORE INTO watchlist(symbol, notes) VALUES (?, '')", (sym,))
+        cur = conn.execute(
+            "INSERT INTO stock_notes(symbol, title, content, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+            (sym, clean_title, clean_content, now, now),
+        )
+        row = conn.execute("SELECT * FROM stock_notes WHERE id=?", (cur.lastrowid,)).fetchone()
+    return dict(row)
+
+
+def update_stock_note(
+    note_id: int,
+    title: str | None = None,
+    content: str | None = None,
+    db_path: str | Path = DEFAULT_DB_PATH,
+) -> dict[str, Any]:
+    ensure_monitoring_tables(db_path)
+    now = _now_iso()
+    with connect(db_path) as conn:
+        existing = conn.execute("SELECT * FROM stock_notes WHERE id=?", (note_id,)).fetchone()
+        if existing is None:
+            raise KeyError(f"Note {note_id} not found.")
+        next_title = existing["title"] if title is None else title.strip()
+        next_content = existing["content"] if content is None else content
+        if not next_title and not next_content.strip():
+            raise ValueError("Note title or content is required.")
+        conn.execute(
+            "UPDATE stock_notes SET title=?, content=?, updated_at=? WHERE id=?",
+            (next_title, next_content, now, note_id),
+        )
+        row = conn.execute("SELECT * FROM stock_notes WHERE id=?", (note_id,)).fetchone()
+    return dict(row)
+
+
+def delete_stock_note(note_id: int, db_path: str | Path = DEFAULT_DB_PATH) -> bool:
+    ensure_monitoring_tables(db_path)
+    with connect(db_path) as conn:
+        cur = conn.execute("DELETE FROM stock_notes WHERE id=?", (note_id,))
     return cur.rowcount > 0
 
 

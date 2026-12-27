@@ -335,6 +335,74 @@ export const api = {
   tradingQuote: (symbol: string) =>
     fetchJson<TradingQuoteResponse>(`/api/trading/quote/${encodeURIComponent(symbol.trim().toUpperCase())}`),
 
+  watchlistEnriched: () =>
+    fetchJson<{
+      items: Array<{
+        symbol: string;
+        notes: string;
+        added_at: string;
+        note_count: number;
+        name: string;
+        sector_name: string;
+        price: number | null;
+        change_pct: number | null;
+        market_cap: number | null;
+        pe_ratio: number | null;
+        dividend_yield: number | null;
+      }>;
+    }>('/api/watchlist/enriched'),
+
+  addWatchlist: (symbol: string, notes = '') =>
+    fetchJson<{ item: { symbol: string; notes: string; added_at: string } }>('/api/watchlist', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ symbol: symbol.trim().toUpperCase(), notes }),
+    }),
+
+  removeWatchlist: (symbol: string) =>
+    fetchJson<{ deleted: boolean }>(`/api/watchlist/${encodeURIComponent(symbol.trim().toUpperCase())}`, {
+      method: 'DELETE',
+    }),
+
+  stockNotes: (symbol = '') =>
+    fetchJson<{
+      notes: Array<{
+        id: number;
+        symbol: string;
+        title: string;
+        content: string;
+        created_at: string;
+        updated_at: string;
+      }>;
+    }>(`/api/notes${qs({ symbol: symbol ? symbol.trim().toUpperCase() : undefined })}`),
+
+  createStockNote: (payload: { symbol: string; title: string; content: string }) =>
+    fetchJson<{
+      note: { id: number; symbol: string; title: string; content: string; created_at: string; updated_at: string };
+    }>('/api/notes', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        symbol: payload.symbol.trim().toUpperCase(),
+        title: payload.title,
+        content: payload.content,
+      }),
+    }),
+
+  updateStockNote: (noteId: number, payload: { title?: string; content?: string }) =>
+    fetchJson<{
+      note: { id: number; symbol: string; title: string; content: string; created_at: string; updated_at: string };
+    }>(`/api/notes/${noteId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+
+  deleteStockNote: (noteId: number) =>
+    fetchJson<{ deleted: boolean }>(`/api/notes/${noteId}`, {
+      method: 'DELETE',
+    }),
+
   coverage: (params: { q?: string; onlyMissing?: boolean; onlyAnomalies?: boolean }) =>
     fetchJson<CoverageResponse>(
       `/api/coverage${qs({
