@@ -6,11 +6,12 @@ interface KpiCardProps {
   subtext?: string;
   delta?: number | null;
   deltaText?: string;
+  flat?: boolean;
 }
 
-export function KpiCard({ label, value, subtext, delta, deltaText }: KpiCardProps) {
+export function KpiCard({ label, value, subtext, delta, deltaText, flat }: KpiCardProps) {
   return (
-    <div className="border-b border-[var(--border)] py-2.5 pr-4 min-w-0">
+    <div className={flat ? 'px-3 py-2.5 min-w-0' : 'border-b border-[var(--border)] py-2.5 pr-4 min-w-0'}>
       <div className="text-[11px] font-medium uppercase tracking-[0.04em] text-muted truncate">
         {label}
       </div>

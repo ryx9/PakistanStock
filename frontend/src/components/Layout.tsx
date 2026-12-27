@@ -26,7 +26,7 @@ import {
   X,
 } from 'lucide-react';
 import { useAppState } from '../state/AppStateContext';
-import { useTheme, type ThemeMode } from '../state/ThemeContext';
+import { useTheme, type ThemePreference } from '../state/ThemeContext';
 import { RANGE_OPTIONS, type AiScope } from '../types';
 import { AiAnalystPanel } from './AiAnalystPanel';
 import { CommandPalette } from './CommandPalette';
@@ -84,7 +84,7 @@ const MOBILE_MORE_LINKS: NavEntry[] = [
   { to: '/coverage', label: 'Data & Coverage', icon: Database },
 ];
 
-const THEME_OPTIONS: Array<{ mode: ThemeMode; label: string; icon: typeof Sun }> = [
+const THEME_OPTIONS: Array<{ mode: ThemePreference; label: string; icon: typeof Sun }> = [
   { mode: 'light', label: 'Light', icon: Sun },
   { mode: 'dark', label: 'Dark', icon: Moon },
   { mode: 'system', label: 'System', icon: Monitor },
@@ -145,7 +145,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
     triggerSnapshotRefresh,
     health,
   } = useAppState();
-  const { mode: themeMode, setMode: setThemeMode } = useTheme();
+  const { preference: themeMode, setPreference: setThemeMode } = useTheme();
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
     try {
