@@ -2,21 +2,23 @@ import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router-dom';
 import type * as echarts from 'echarts';
-import { ArrowLeft, Check, ChevronRight, ExternalLink, Layers, Plus, X } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Check, ChevronRight, ExternalLink, Layers, Plus, X } from 'lucide-react';
 import { api } from '../api';
 import { DataTable, type TableColumn } from '../components/DataTable';
 import { EChartBox } from '../components/EChartBox';
 import { KpiCard } from '../components/KpiCard';
 import { useAppState } from '../state/AppStateContext';
+import { useTheme } from '../state/ThemeContext';
 import { RANGE_OPTIONS, type RangePreset } from '../types';
-import { fmtCompactPKR, fmtNumber, fmtPercent } from '../utils/format';
+import { fmtCompactPKR, fmtNumber, fmtPercent, pctColorClass } from '../utils/format';
 import {
   MAP_COLOR_OPTIONS,
   MAP_SIZE_OPTIONS,
   colorForMapValue,
   formatMapMetric,
-  isDivergingMapColor,
+  mapLabelColor,
 } from '../utils/mapOptions';
+import { chartTooltipStyle, hexAlpha } from '../utils/themeChart';
 import { useCompactLayout } from '../utils/useCompactLayout';
 
 const MOVER_COLUMNS: TableColumn[] = [
@@ -40,6 +42,7 @@ export function MarketOverviewPage() {
     hasInCompare,
     toggleCompare,
   } = useAppState();
+  const { palette } = useTheme();
   const navigate = useNavigate();
   const isCompact = useCompactLayout();
 
@@ -97,27 +100,36 @@ export function MarketOverviewPage() {
 
   const breadthDonutOption = useMemo<echarts.EChartsCoreOption>(() => {
     if (!stats) return {};
+    const borderCol = hexAlpha(palette.ink, 0.12);
+    const mutedCol = hexAlpha(palette.ink, 0.68);
     return {
       tooltip: {
         trigger: 'item',
-        backgroundColor: '#10212b',
-        borderColor: 'rgba(165,195,205,0.2)',
-        textStyle: { color: '#e7f0f3', fontSize: 12 },
+        ...chartTooltipStyle(palette),
+      },
+      legend: {
+        bottom: 6,
+        icon: 'rect',
+        itemWidth: 10,
+        itemHeight: 10,
+        textStyle: { color: palette.ink, fontSize: 12, fontFamily: 'IBM Plex Sans, sans-serif' },
+        formatter: (name: string) => {
+          const val = name === 'Advancers' ? stats.up : name === 'Decliners' ? stats.down : stats.flat;
+          return `${name}: ${val}`;
+        },
       },
       series: [
         {
           type: 'pie',
-          radius: ['62%', '86%'],
+          center: ['50%', '44%'],
+          radius: ['54%', '78%'],
           avoidLabelOverlap: true,
-          label: {
-            color: '#c7d5db',
-            fontSize: 11,
-            formatter: '{b}\n{c}',
-          },
+          label: { show: false },
+          itemStyle: { borderColor: palette.bg, borderWidth: 2 },
           data: [
-            { value: stats.up, name: 'Advancers', itemStyle: { color: '#48d5ad' } },
-            { value: stats.down, name: 'Decliners', itemStyle: { color: '#ff7875' } },
-            { value: stats.flat, name: 'Unchanged', itemStyle: { color: '#607885' } },
+            { value: stats.up, name: 'Advancers', itemStyle: { color: palette.gain } },
+            { value: stats.down, name: 'Decliners', itemStyle: { color: palette.loss } },
+            { value: stats.flat, name: 'Unchanged', itemStyle: { color: hexAlpha(palette.ink, 0.32) } },
           ],
         },
       ],
@@ -125,79 +137,80 @@ export function MarketOverviewPage() {
         {
           type: 'text',
           left: 'center',
-          top: '43%',
+          top: '38%',
           style: {
             text: `${stats.net_breadth >= 0 ? '+' : ''}${stats.net_breadth}`,
-            fill: '#eef5f7',
-            font: '700 22px JetBrains Mono, monospace',
+            fill: stats.net_breadth > 0 ? palette.gain : stats.net_breadth < 0 ? palette.loss : palette.ink,
+            font: '600 22px "IBM Plex Sans", sans-serif',
           },
         },
         {
           type: 'text',
           left: 'center',
-          top: '55%',
+          top: '48%',
           style: {
             text: 'NET BREADTH',
-            fill: '#8ca3ae',
-            font: '600 10px Inter, sans-serif',
+            fill: mutedCol,
+            font: '500 10px "IBM Plex Sans", sans-serif',
           },
         },
       ],
+      axisPointer: { lineStyle: { color: borderCol } },
     };
-  }, [stats]);
+  }, [stats, palette]);
 
   const breadthSeriesOption = useMemo<echarts.EChartsCoreOption>(() => {
     const rows = data?.breadth_history || [];
     if (!rows.length) return {};
     const dates = rows.map((r) => r.date);
+    const mutedCol = hexAlpha(palette.ink, 0.68);
+    const gridCol = hexAlpha(palette.ink, 0.12);
     return {
       tooltip: {
         trigger: 'axis',
         axisPointer: { type: 'cross' },
-        backgroundColor: '#10212b',
-        borderColor: 'rgba(165,195,205,0.2)',
-        textStyle: { color: '#e7f0f3', fontSize: 11 },
+        ...chartTooltipStyle(palette),
       },
       axisPointer: { link: [{ xAxisIndex: 'all' }] },
       grid: [
-        { left: 52, right: 20, top: 26, height: '46%' },
-        { left: 52, right: 20, top: '64%', height: '22%' },
+        { left: 52, right: 16, top: 26, height: '44%' },
+        { left: 52, right: 16, top: '62%', height: '22%' },
       ],
       xAxis: [
         {
           type: 'category',
           data: dates,
-          axisLine: { lineStyle: { color: 'rgba(165,195,205,0.18)' } },
+          axisLine: { lineStyle: { color: gridCol } },
           axisLabel: { show: false },
         },
         {
           type: 'category',
           gridIndex: 1,
           data: dates,
-          axisLine: { lineStyle: { color: 'rgba(165,195,205,0.18)' } },
-          axisLabel: { color: '#8ca3ae', fontSize: 10 },
+          axisLine: { lineStyle: { color: gridCol } },
+          axisLabel: { color: mutedCol, fontSize: 10 },
         },
       ],
       yAxis: [
         {
           type: 'value',
           name: 'Cum A/D',
-          nameTextStyle: { color: '#8ca3ae', fontSize: 10 },
-          splitLine: { lineStyle: { color: 'rgba(165,195,205,0.1)' } },
-          axisLabel: { color: '#8ca3ae', fontSize: 10 },
+          nameTextStyle: { color: mutedCol, fontSize: 10 },
+          splitLine: { lineStyle: { color: gridCol } },
+          axisLabel: { color: mutedCol, fontSize: 10 },
         },
         {
           type: 'value',
           gridIndex: 1,
           name: 'Up/Dn Vol',
-          nameTextStyle: { color: '#8ca3ae', fontSize: 10 },
-          splitLine: { lineStyle: { color: 'rgba(165,195,205,0.1)' } },
-          axisLabel: { color: '#8ca3ae', fontSize: 10 },
+          nameTextStyle: { color: mutedCol, fontSize: 10 },
+          splitLine: { lineStyle: { color: gridCol } },
+          axisLabel: { color: mutedCol, fontSize: 10 },
         },
       ],
       dataZoom: [
         { type: 'inside', xAxisIndex: [0, 1] },
-        { type: 'slider', xAxisIndex: [0, 1], height: 18, bottom: 4, borderColor: 'transparent' },
+        { type: 'slider', xAxisIndex: [0, 1], height: 18, bottom: 4, borderColor: gridCol, textStyle: { color: mutedCol } },
       ],
       series: [
         {
@@ -205,8 +218,8 @@ export function MarketOverviewPage() {
           type: 'line',
           data: rows.map((r) => r.cumulative_ad),
           showSymbol: false,
-          lineStyle: { color: '#48d5ad', width: 2 },
-          areaStyle: { color: 'rgba(72,213,173,0.12)' },
+          lineStyle: { color: palette.ink, width: 1.75 },
+          areaStyle: { color: hexAlpha(palette.ink, 0.08) },
         },
         {
           name: 'Up/Down Vol Ratio',
@@ -214,11 +227,11 @@ export function MarketOverviewPage() {
           xAxisIndex: 1,
           yAxisIndex: 1,
           data: rows.map((r) => r.up_down_volume_ratio),
-          itemStyle: { color: '#8da4ff' },
+          itemStyle: { color: hexAlpha(palette.ink, 0.45) },
         },
       ],
     };
-  }, [data?.breadth_history]);
+  }, [data?.breadth_history, palette]);
 
   const sectorChartOption = useMemo<echarts.EChartsCoreOption>(() => {
     const sectors = [...(data?.sector_performance || [])]
@@ -226,30 +239,30 @@ export function MarketOverviewPage() {
       .reverse()
       .slice(-22);
     const isReturn = sectorMetric === 'Average return (%)';
+    const mutedCol = hexAlpha(palette.ink, 0.68);
+    const gridCol = hexAlpha(palette.ink, 0.12);
     return {
       tooltip: {
         trigger: 'axis',
         axisPointer: { type: 'shadow' },
-        backgroundColor: '#10212b',
-        borderColor: 'rgba(165,195,205,0.2)',
-        textStyle: { color: '#e7f0f3', fontSize: 11 },
+        ...chartTooltipStyle(palette),
       },
-      grid: { left: isCompact ? 118 : 195, right: isCompact ? 14 : 26, top: 14, bottom: 26 },
+      grid: { left: isCompact ? 116 : 190, right: isCompact ? 14 : 24, top: 10, bottom: 24 },
       xAxis: {
         type: 'value',
-        splitLine: { lineStyle: { color: 'rgba(165,195,205,0.1)' } },
-        axisLabel: { color: '#8ca3ae', fontSize: 10 },
+        splitLine: { lineStyle: { color: gridCol } },
+        axisLabel: { color: mutedCol, fontSize: 10 },
       },
       yAxis: {
         type: 'category',
         data: sectors.map((s) => s.sector_name),
         axisLabel: {
-          color: '#c7d7de',
-          fontSize: isCompact ? 9 : 10,
-          width: isCompact ? 108 : 180,
+          color: palette.ink,
+          fontSize: isCompact ? 10 : 11,
+          width: isCompact ? 106 : 176,
           overflow: 'truncate',
         },
-        axisLine: { lineStyle: { color: 'rgba(165,195,205,0.18)' } },
+        axisLine: { lineStyle: { color: gridCol } },
       },
       series: [
         {
@@ -259,16 +272,15 @@ export function MarketOverviewPage() {
             itemStyle: {
               color: isReturn
                 ? (s.metric_value ?? 0) >= 0
-                  ? '#48d5ad'
-                  : '#ff7875'
-                : '#5ca9e6',
-              borderRadius: [0, 4, 4, 0],
+                  ? palette.gain
+                  : palette.loss
+                : hexAlpha(palette.ink, 0.72),
             },
           })),
         },
       ],
     };
-  }, [data?.sector_performance, isCompact, sectorMetric]);
+  }, [data?.sector_performance, isCompact, sectorMetric, palette]);
 
   const usesCustomPreviewMap =
     previewSizeBy !== 'Market cap' || previewColorBy !== 'Period return';
@@ -449,7 +461,7 @@ export function MarketOverviewPage() {
 
   const treemapOption = useMemo<echarts.EChartsCoreOption>(() => {
     const isSectorRoot = !activePreviewSector;
-    const threshold = isDivergingMapColor(previewColorBy) ? 10 : 10;
+    const threshold = 10;
     const treeData = isSectorRoot
       ? previewSectorSummaries.map((s) => ({
           name: s.sector,
@@ -463,9 +475,12 @@ export function MarketOverviewPage() {
           topSymbols: s.topSymbols,
           cursor: 'pointer',
           itemStyle: {
-            color: colorForMapValue(s.weightedColor, previewColorBy, threshold, true),
-            borderColor: '#071017',
+            color: colorForMapValue(s.weightedColor, previewColorBy, threshold, true, palette),
+            borderColor: palette.bg,
             borderWidth: 1.5,
+          },
+          label: {
+            color: mapLabelColor(s.weightedColor, previewColorBy, threshold, palette),
           },
         }))
       : (activePreviewSummary?.items || []).map((c) => {
@@ -481,18 +496,19 @@ export function MarketOverviewPage() {
             entityKind: 'stock' as const,
             cursor: 'pointer',
             itemStyle: {
-              color: colorForMapValue(c.map_color, previewColorBy, threshold, true),
-              borderColor: isSelected ? '#48d5ad' : '#071017',
+              color: colorForMapValue(c.map_color, previewColorBy, threshold, true, palette),
+              borderColor: isSelected ? palette.ink : palette.bg,
               borderWidth: isSelected ? 2.5 : 1,
+            },
+            label: {
+              color: mapLabelColor(c.map_color, previewColorBy, threshold, palette),
             },
           };
         });
 
     return {
       tooltip: {
-        backgroundColor: '#10212b',
-        borderColor: 'rgba(165,195,205,0.22)',
-        textStyle: { color: '#e7f0f3', fontSize: 12 },
+        ...chartTooltipStyle(palette),
         formatter: (info: any) => {
           const d = info?.data;
           if (!d) return '';
@@ -502,9 +518,9 @@ export function MarketOverviewPage() {
               `${previewColorBy}: ${formatMapMetric(d.value?.[1], previewColorBy, false)}`,
               `Weighted return: ${fmtPercent(d.weightedReturn)}`,
               `Market cap: ${fmtCompactPKR(d.totalCap)}`,
-              `Breadth: ${d.upCount}↑ / ${d.downCount}↓`,
+              `Breadth: +${d.upCount} / -${d.downCount}`,
               d.topSymbols?.length ? `Top: ${d.topSymbols.join(', ')}` : '',
-              `<span style="color:#66e5c0">Click to open sector inside map</span>`,
+              `Click to drill into sector`,
             ]
               .filter(Boolean)
               .join('<br/>');
@@ -516,17 +532,17 @@ export function MarketOverviewPage() {
             `Period return: ${fmtPercent(d.period_return_pct)}`,
             `${previewColorBy}: ${formatMapMetric(d.value?.[1], previewColorBy, false)}`,
             `Market cap: ${fmtCompactPKR(d.market_cap)}`,
-            `<span style="color:#66e5c0">Click to inspect · Double-click to open page</span>`,
+            `Click to inspect · Double-click to open page`,
           ].join('<br/>');
         },
       },
       series: [
         {
           type: 'treemap',
-          left: 6,
-          right: 6,
-          top: 6,
-          bottom: 6,
+          left: 2,
+          right: 2,
+          top: 2,
+          bottom: 2,
           roam: false,
           nodeClick: false,
           breadcrumb: { show: false },
@@ -539,23 +555,23 @@ export function MarketOverviewPage() {
               if (!d) return p.name;
               const metricStr = formatMapMetric(d?.value?.[1], previewColorBy, true);
               if (d.entityKind === 'sector') {
-                return `${d.name}\n${metricStr} · ${d.stockCount} stocks`;
+                return `${d.name}\n${metricStr} · ${d.stockCount}`;
               }
               return `${d.name}\n${metricStr}`;
             },
             fontSize: isSectorRoot ? 11 : 10,
             fontWeight: isSectorRoot ? 600 : 500,
-            color: '#eef5f7',
+            fontFamily: 'IBM Plex Sans, sans-serif',
           },
           labelLayout: { hideOverlap: true },
           itemStyle: {
-            borderColor: '#071017',
-            borderWidth: isSectorRoot ? 2 : 1,
-            gapWidth: isSectorRoot ? 2 : 1,
+            borderColor: palette.bg,
+            borderWidth: isSectorRoot ? 1.5 : 1,
+            gapWidth: 1,
           },
           emphasis: {
             itemStyle: {
-              borderColor: '#48d5ad',
+              borderColor: palette.ink,
               borderWidth: 2,
             },
           },
@@ -563,29 +579,30 @@ export function MarketOverviewPage() {
         },
       ],
     };
-  }, [activePreviewSector, activePreviewSummary, previewColorBy, previewSectorSummaries, selectedPreviewSymbol]);
+  }, [activePreviewSector, activePreviewSummary, previewColorBy, previewSectorSummaries, selectedPreviewSymbol, palette]);
 
   const internalsOption = useMemo<echarts.EChartsCoreOption>(() => {
     if (data?.internals?.mode !== 'series') return {};
     const rows = data.internals.series || [];
+    const mutedCol = hexAlpha(palette.ink, 0.68);
+    const gridCol = hexAlpha(palette.ink, 0.12);
     return {
       tooltip: {
         trigger: 'axis',
-        backgroundColor: '#10212b',
-        borderColor: 'rgba(165,195,205,0.2)',
-        textStyle: { color: '#e7f0f3', fontSize: 11 },
+        ...chartTooltipStyle(palette),
       },
-      legend: { top: 4, textStyle: { color: '#c7d5db', fontSize: 11 } },
-      grid: { left: 48, right: 20, top: 38, bottom: 28 },
+      legend: { top: 2, textStyle: { color: palette.ink, fontSize: 11 } },
+      grid: { left: 48, right: 16, top: 34, bottom: 24 },
       xAxis: {
         type: 'category',
         data: rows.map((r) => r.date),
-        axisLabel: { color: '#8ca3ae', fontSize: 10 },
+        axisLabel: { color: mutedCol, fontSize: 10 },
+        axisLine: { lineStyle: { color: gridCol } },
       },
       yAxis: {
         type: 'value',
-        axisLabel: { color: '#8ca3ae', fontSize: 10, formatter: '{value}%' },
-        splitLine: { lineStyle: { color: 'rgba(165,195,205,0.1)' } },
+        axisLabel: { color: mutedCol, fontSize: 10, formatter: '{value}%' },
+        splitLine: { lineStyle: { color: gridCol } },
       },
       series: [
         {
@@ -593,18 +610,18 @@ export function MarketOverviewPage() {
           type: 'line',
           showSymbol: false,
           data: rows.map((r) => r.equal_return_pct),
-          lineStyle: { color: '#48d5ad', width: 2 },
+          lineStyle: { color: palette.ink, width: 1.75, type: 'solid' },
         },
         {
           name: 'Cap-weighted top 80',
           type: 'line',
           showSymbol: false,
           data: rows.map((r) => r.cap_return_pct),
-          lineStyle: { color: '#8da4ff', width: 2 },
+          lineStyle: { color: hexAlpha(palette.ink, 0.55), width: 1.5, type: 'dashed' },
         },
       ],
     };
-  }, [data?.internals]);
+  }, [data?.internals, palette]);
 
   const moverRows = useMemo(() => {
     const board = data?.active_board || [];
@@ -638,72 +655,66 @@ export function MarketOverviewPage() {
 
   if (isLoading && !data) {
     return (
-      <div className="space-y-4 animate-pulse">
-        <div className="h-8 w-56 rounded-lg bg-[#10202b]" />
+      <div className="space-y-4">
         <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
           {Array.from({ length: 5 }).map((_, i) => (
-            <div key={i} className="h-24 rounded-xl bg-[#10202b]" />
+            <div key={i} className="h-20 terminal-panel animate-pulse" />
           ))}
         </div>
-        <div className="h-80 rounded-xl bg-[#10202b]" />
+        <div className="h-80 terminal-panel animate-pulse" />
       </div>
     );
   }
 
   if (error && !data) {
     return (
-      <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-6 text-sm text-rose-200">
-        Failed to load Market Overview: {error instanceof Error ? error.message : 'Unknown error'}
+      <div className="terminal-panel p-4 flex items-center gap-2 text-[14px]">
+        <AlertTriangle className="w-4 h-4 shrink-0" />
+        <span>Failed to load Market Overview: {error instanceof Error ? error.message : 'Unknown error'}</span>
       </div>
     );
   }
 
   if (data?.empty) {
     return (
-      <div className="rounded-xl border border-amber-400/30 bg-amber-500/10 p-6 text-sm text-amber-200">
-        {data.empty_reason || 'No PSX market snapshot is saved yet. Click Refresh to fetch live data.'}
+      <div className="terminal-panel p-4 flex items-center gap-2 text-[14px]">
+        <AlertTriangle className="w-4 h-4 shrink-0" />
+        <span>{data.empty_reason || 'No PSX market snapshot is saved yet. Click Refresh to fetch live data.'}</span>
       </div>
     );
   }
 
   return (
-    <div className="space-y-6">
-      {/* Page Title & Controls */}
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2.5">
-            <h1 className="text-2xl font-bold tracking-tight text-[#eef5f7]">Market Overview</h1>
-            {isFetching && data && (
-              <span className="rounded-full border border-[#48d5ad]/30 bg-[#48d5ad]/10 px-2 py-0.5 text-[10px] font-medium text-[#66e5c0]">
-                Updating…
-              </span>
-            )}
-          </div>
-          <p className="text-xs text-[#8ca3ae] mt-0.5">
-            Window: <span className="font-mono-num text-[#c7d7de]">{data?.range_start}</span> →{' '}
-            <span className="font-mono-num text-[#c7d7de]">{data?.range_end}</span>
-          </p>
+    <div className="space-y-5">
+      {/* Window & Universe Filters */}
+      <div className="flex flex-wrap items-center justify-between gap-3 text-[13px] pb-3 border-b border-[var(--border)]">
+        <div className="flex items-center gap-3 text-[var(--ink-muted)] tabular-nums">
+          <span>
+            Window: <span className="text-[var(--ink)]">{data?.range_start}</span> –{' '}
+            <span className="text-[var(--ink)]">{data?.range_end}</span>
+          </span>
+          {isFetching && data && <span className="text-[12px]">Updating…</span>}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 text-xs">
-          <label className="flex items-center gap-1.5 text-[#8ca3ae]">
-            Universe
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="flex items-center gap-1.5 text-[var(--ink-muted)]">
+            <span>Universe</span>
             <select
               value={universe}
               onChange={(e) => setUniverse(e.target.value)}
-              className="h-8 rounded-lg border border-[rgba(165,195,205,0.18)] bg-[#0d1922] px-2.5 text-xs text-[#e7f0f3]"
+              className="terminal-input h-8 px-2 text-[13px]"
             >
               <option value="All PSX equities">All PSX equities</option>
               <option value="Active today">Active today</option>
               <option value="Compare tray">Compare tray</option>
             </select>
           </label>
-          <label className="flex items-center gap-1.5 text-[#8ca3ae]">
-            Breadth filter
+          <label className="flex items-center gap-1.5 text-[var(--ink-muted)]">
+            <span>Breadth</span>
             <select
               value={breadthFilter}
               onChange={(e) => setBreadthFilter(e.target.value)}
-              className="h-8 rounded-lg border border-[rgba(165,195,205,0.18)] bg-[#0d1922] px-2.5 text-xs text-[#e7f0f3]"
+              className="terminal-input h-8 px-2 text-[13px]"
             >
               <option value="All stocks">All stocks</option>
               <option value="Advancers">Advancers</option>
@@ -715,55 +726,69 @@ export function MarketOverviewPage() {
       </div>
 
       {selectedDay && range !== '1D' && (
-        <div className="flex items-center justify-between rounded-xl border border-[#48d5ad]/35 bg-[#48d5ad]/10 px-4 py-2 text-xs text-[#8cf0d2]">
+        <div className="terminal-panel px-3 py-2 flex items-center justify-between text-[13px]">
           <span>
-            Report filtered to selected historical session:{' '}
-            <strong className="font-mono-num">{selectedDay}</strong>
+            Filtered to session <strong className="tabular-nums">{selectedDay}</strong>
           </span>
           <button
             type="button"
             onClick={() => setSelectedDay(null)}
-            className="inline-flex items-center gap-1 rounded-md bg-[#0d1922] px-2 py-1 text-[11px] text-[#e7f0f3] hover:text-white cursor-pointer"
+            className="terminal-btn h-7 px-2 text-[12px] inline-flex items-center gap-1"
           >
-            <X className="w-3 h-3" /> Clear date filter
+            <X className="w-3 h-3" /> Clear date
           </button>
         </div>
       )}
 
-      {/* KPI Cards */}
+      {/* KPI Strip */}
       {stats && (
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
-          <KpiCard
-            label="Board Symbols"
-            value={stats.board_symbols.toLocaleString()}
-            subtext={`${stats.active_count.toLocaleString()} active in window`}
-          />
-          <KpiCard
-            label="Advancers"
-            value={stats.up.toLocaleString()}
-            delta={stats.active_count ? (stats.up / stats.active_count) * 100 : null}
-            deltaText={
-              stats.active_count ? `${((stats.up / stats.active_count) * 100).toFixed(1)}% of active` : undefined
-            }
-          />
-          <KpiCard
-            label="Decliners"
-            value={stats.down.toLocaleString()}
-            delta={stats.active_count ? -((stats.down / stats.active_count) * 100) : null}
-            deltaText={
-              stats.active_count ? `${((stats.down / stats.active_count) * 100).toFixed(1)}% of active` : undefined
-            }
-          />
-          <KpiCard
-            label="Net Breadth"
-            value={`${stats.net_breadth >= 0 ? '+' : ''}${stats.net_breadth.toLocaleString()}`}
-            subtext={`${stats.flat.toLocaleString()} unchanged`}
-          />
-          <KpiCard
-            label="History Coverage"
-            value={`${stats.history_covered.toLocaleString()} / ${stats.history_total.toLocaleString()}`}
-            subtext="Non-debt equities with bars"
-          />
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 border border-[var(--border)] rounded overflow-hidden">
+          <div className="border-r border-b lg:border-b-0 border-[var(--border)]">
+            <KpiCard
+              flat
+              label="Board Symbols"
+              value={stats.board_symbols.toLocaleString()}
+              subtext={`${stats.active_count.toLocaleString()} active in window`}
+            />
+          </div>
+          <div className="lg:border-r border-b lg:border-b-0 border-[var(--border)]">
+            <KpiCard
+              flat
+              label="Advancers"
+              value={stats.up.toLocaleString()}
+              delta={stats.active_count ? (stats.up / stats.active_count) * 100 : null}
+              deltaText={
+                stats.active_count ? `+${((stats.up / stats.active_count) * 100).toFixed(1)}% of active` : undefined
+              }
+            />
+          </div>
+          <div className="border-r border-b sm:border-b-0 border-[var(--border)]">
+            <KpiCard
+              flat
+              label="Decliners"
+              value={stats.down.toLocaleString()}
+              delta={stats.active_count ? -((stats.down / stats.active_count) * 100) : null}
+              deltaText={
+                stats.active_count ? `-${((stats.down / stats.active_count) * 100).toFixed(1)}% of active` : undefined
+              }
+            />
+          </div>
+          <div className="lg:border-r border-b sm:border-b-0 border-[var(--border)]">
+            <KpiCard
+              flat
+              label="Net Breadth"
+              value={`${stats.net_breadth >= 0 ? '+' : ''}${stats.net_breadth.toLocaleString()}`}
+              subtext={`${stats.flat.toLocaleString()} unchanged`}
+            />
+          </div>
+          <div className="col-span-2 sm:col-span-1">
+            <KpiCard
+              flat
+              label="History Coverage"
+              value={`${stats.history_covered.toLocaleString()} / ${stats.history_total.toLocaleString()}`}
+              subtext="Non-debt equities with bars"
+            />
+          </div>
         </div>
       )}
 
@@ -775,15 +800,15 @@ export function MarketOverviewPage() {
               title="Market Breadth"
               subtitle="Advancers vs decliners (latest snapshot)"
               option={breadthDonutOption}
-              height={380}
+              height={360}
               filename="psx-breadth-1d"
             />
           ) : (
             <EChartBox
               title="Historical Market Breadth"
-              subtitle="Click any session bar/point to filter report tables to that date"
+              subtitle="Click any session to filter tables to that date"
               option={breadthSeriesOption}
-              height={380}
+              height={360}
               filename="psx-breadth-history"
               onPointClick={(params) => {
                 if (params.name && /^\d{4}-\d{2}-\d{2}/.test(params.name)) {
@@ -797,8 +822,8 @@ export function MarketOverviewPage() {
         <div className="lg:col-span-7">
           <EChartBox
             title="Sector Performance"
-            subtitle="Click a sector bar to open its full Sector Workspace"
-            height={380}
+            subtitle="Click a bar to open the Sector Workspace"
+            height={360}
             filename="psx-sector-performance"
             option={sectorChartOption}
             onPointClick={(params) => {
@@ -810,7 +835,7 @@ export function MarketOverviewPage() {
               <select
                 value={sectorMetric}
                 onChange={(e) => setSectorMetric(e.target.value)}
-                className="h-7 rounded-md border border-[rgba(165,195,205,0.18)] bg-[#09141c] px-2 text-[11px] text-[#e7f0f3]"
+                className="terminal-input h-7 px-2 text-[12px]"
               >
                 <option value="Average return (%)">Average return (%)</option>
                 <option value="Market capitalization">Market capitalization</option>
@@ -823,15 +848,15 @@ export function MarketOverviewPage() {
         </div>
       </div>
 
-      {/* Market Map Preview + Internals */}
+      {/* Market Map Preview */}
       <EChartBox
         title={activePreviewSector ? `Market Map · ${activePreviewSector}` : 'Market Map Preview'}
         subtitle={
           activePreviewSector
-            ? `Constituents inside ${activePreviewSector} · Sized by ${previewSizeBy.toLowerCase()}, colored by ${previewColorBy.toLowerCase()} (${range})`
-            : `Sized by ${previewSizeBy.toLowerCase()}, colored by ${previewColorBy.toLowerCase()} (${range}) · Click any sector tile to open it inside the map`
+            ? `Constituents sized by ${previewSizeBy.toLowerCase()}, colored by ${previewColorBy.toLowerCase()} (${range})`
+            : `Sized by ${previewSizeBy.toLowerCase()}, colored by ${previewColorBy.toLowerCase()} (${range}) · Click a sector to drill in`
         }
-        height="clamp(340px, 48vh, 480px)"
+        height="clamp(340px, 46vh, 460px)"
         filename={
           activePreviewSector
             ? `psx-map-preview-${activePreviewSector.toLowerCase().replace(/\s+/g, '-')}`
@@ -857,22 +882,15 @@ export function MarketOverviewPage() {
           }
         }}
         headerRight={
-          <div className="flex items-center gap-2">
-            {isPreviewMapFetching && (
-              <span className="rounded-full border border-[#48d5ad]/30 bg-[#48d5ad]/10 px-2 py-0.5 text-[10px] font-medium text-[#66e5c0]">
-                Updating…
-              </span>
-            )}
-            <Link
-              to={fullMapLink}
-              className="inline-flex items-center gap-1 rounded-md border border-[rgba(165,195,205,0.18)] bg-[#11222d] px-2.5 py-1 text-[11px] font-medium text-[#66e5c0] hover:border-[#48d5ad]/50"
-            >
+          <div className="flex items-center gap-2 text-[12px]">
+            {isPreviewMapFetching && <span className="text-[var(--ink-muted)]">Updating…</span>}
+            <Link to={fullMapLink} className="terminal-link inline-flex items-center gap-1">
               Full Map <ExternalLink className="w-3 h-3" />
             </Link>
           </div>
         }
         subHeader={
-          <div className="space-y-2 text-xs">
+          <div className="space-y-2 text-[12px]">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2">
                 {activePreviewSector ? (
@@ -883,12 +901,12 @@ export function MarketOverviewPage() {
                         setPreviewSector(null);
                         setSelectedPreviewSymbol(null);
                       }}
-                      className="inline-flex items-center gap-1 rounded-md border border-[rgba(165,195,205,0.22)] bg-[#10222d] px-2.5 py-1 font-medium text-[#e7f0f3] hover:border-[#48d5ad]/50 hover:text-white transition cursor-pointer"
+                      className="terminal-btn h-7 px-2 inline-flex items-center gap-1"
                     >
-                      <ArrowLeft className="w-3.5 h-3.5 text-[#48d5ad]" />
+                      <ArrowLeft className="w-3.5 h-3.5" />
                       All Sectors
                     </button>
-                    <ChevronRight className="w-3.5 h-3.5 text-[#647e8a]" />
+                    <ChevronRight className="w-3.5 h-3.5 text-[var(--ink-muted)]" />
                     <select
                       aria-label="Switch preview sector"
                       value={activePreviewSector}
@@ -896,7 +914,7 @@ export function MarketOverviewPage() {
                         setPreviewSector(e.target.value);
                         setSelectedPreviewSymbol(null);
                       }}
-                      className="h-7 max-w-[230px] rounded-md border border-[#48d5ad]/40 bg-[#10242e] px-2 font-semibold text-[#eef5f7] cursor-pointer"
+                      className="terminal-input h-7 max-w-[220px] px-2 font-medium"
                     >
                       {previewSectorSummaries.map((s) => (
                         <option key={s.sector} value={s.sector}>
@@ -905,33 +923,18 @@ export function MarketOverviewPage() {
                       ))}
                     </select>
                     {activePreviewSummary && (
-                      <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[#9eb4be]">
-                        <span className="rounded-md bg-[#0f202a] px-2 py-0.5 border border-[rgba(165,195,205,0.12)]">
-                          {activePreviewSummary.items.length} stocks
-                        </span>
-                        <span className="rounded-md bg-[#0f202a] px-2 py-0.5 border border-[rgba(165,195,205,0.12)] font-mono-num">
-                          Cap {fmtCompactPKR(activePreviewSummary.totalCap)}
-                        </span>
-                        <span className="rounded-md bg-[#0f202a] px-2 py-0.5 border border-[rgba(165,195,205,0.12)] font-mono-num">
-                          {previewColorBy}: {formatMapMetric(activePreviewSummary.weightedColor, previewColorBy, false)}
-                        </span>
-                        <span className="rounded-md bg-[#0f202a] px-2 py-0.5 border border-[rgba(165,195,205,0.12)] font-mono-num">
-                          <span className="text-[#48d5ad]">{activePreviewSummary.upCount}↑</span> /{' '}
-                          <span className="text-rose-400">{activePreviewSummary.downCount}↓</span>
-                        </span>
-                      </div>
+                      <span className="text-[var(--ink-muted)] tabular-nums">
+                        {activePreviewSummary.items.length} stocks · Cap {fmtCompactPKR(activePreviewSummary.totalCap)} ·{' '}
+                        <span className="text-gain">+{activePreviewSummary.upCount}</span> /{' '}
+                        <span className="text-loss">-{activePreviewSummary.downCount}</span>
+                      </span>
                     )}
                   </>
                 ) : (
-                  <>
-                    <span className="inline-flex items-center gap-1.5 rounded-md bg-[#10242e] border border-[#48d5ad]/30 px-2.5 py-1 font-semibold text-[#eef5f7]">
-                      <Layers className="w-3.5 h-3.5 text-[#48d5ad]" />
-                      All Sectors
-                    </span>
-                    <span className="text-[11px] text-[#8ca3ae]">
-                      {previewSectorSummaries.length} sectors · {previewNodes.length} equities
-                    </span>
-                  </>
+                  <span className="inline-flex items-center gap-1.5 text-[var(--ink-muted)]">
+                    <Layers className="w-3.5 h-3.5" />
+                    {previewSectorSummaries.length} sectors · {previewNodes.length} equities
+                  </span>
                 )}
               </div>
 
@@ -946,9 +949,9 @@ export function MarketOverviewPage() {
                         setSelectedPreviewSymbol(null);
                       }
                     }}
-                    className="h-7 rounded-md border border-[rgba(165,195,205,0.2)] bg-[#0c1821] px-2 text-[11px] text-[#c7d7de] cursor-pointer"
+                    className="terminal-input h-7 px-2"
                   >
-                    <option value="">Open sector in map…</option>
+                    <option value="">Open sector…</option>
                     {previewSectorSummaries.map((s) => (
                       <option key={s.sector} value={s.sector}>
                         {s.sector} ({s.items.length})
@@ -962,22 +965,22 @@ export function MarketOverviewPage() {
                     <button
                       type="button"
                       onClick={() => toggleCompare('sector', activePreviewSector)}
-                      className="h-7 inline-flex items-center gap-1 rounded-md border border-[rgba(165,195,205,0.22)] bg-[#0b1720] px-2.5 text-[11px] text-[#e7f0f3] hover:border-[#48d5ad]/45 cursor-pointer"
+                      className="terminal-btn h-7 px-2 inline-flex items-center gap-1"
                     >
                       {hasInCompare('sector', activePreviewSector) ? (
                         <>
-                          <Check className="w-3.5 h-3.5 text-[#48d5ad]" /> In Compare
+                          <Check className="w-3 h-3" /> In Compare
                         </>
                       ) : (
                         <>
-                          <Plus className="w-3.5 h-3.5" /> Compare Sector
+                          <Plus className="w-3 h-3" /> Compare Sector
                         </>
                       )}
                     </button>
                     <button
                       type="button"
                       onClick={() => navigate(`/sectors/${encodeURIComponent(activePreviewSector)}${forwardRangeQuery}`)}
-                      className="h-7 inline-flex items-center gap-1 rounded-md bg-[#48d5ad] px-2.5 text-[11px] font-semibold text-[#061318] hover:bg-[#5ee2bc] cursor-pointer"
+                      className="terminal-btn-primary h-7 px-2.5 inline-flex items-center gap-1"
                     >
                       Sector Page <ExternalLink className="w-3 h-3" />
                     </button>
@@ -986,14 +989,14 @@ export function MarketOverviewPage() {
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2.5 pt-1.5 border-t border-[rgba(165,195,205,0.08)] text-[11px]">
-              <label className="inline-flex items-center gap-1.5 text-[#8ca3ae]">
+            <div className="flex flex-wrap items-center gap-2 pt-1.5 border-t border-[var(--border)]">
+              <label className="inline-flex items-center gap-1.5 text-[var(--ink-muted)]">
                 <span>Size</span>
                 <select
                   aria-label="Preview map block size"
                   value={previewSizeBy}
                   onChange={(e) => setPreviewSizeBy(e.target.value)}
-                  className="h-7 rounded-md border border-[rgba(165,195,205,0.2)] bg-[#0c1821] px-2 text-[#e7f0f3] cursor-pointer"
+                  className="terminal-input h-7 px-2"
                 >
                   {MAP_SIZE_OPTIONS.map((opt) => (
                     <option key={opt.value} value={opt.value}>
@@ -1003,13 +1006,13 @@ export function MarketOverviewPage() {
                 </select>
               </label>
 
-              <label className="inline-flex items-center gap-1.5 text-[#8ca3ae]">
+              <label className="inline-flex items-center gap-1.5 text-[var(--ink-muted)]">
                 <span>Color</span>
                 <select
                   aria-label="Preview map block color"
                   value={previewColorBy}
                   onChange={(e) => setPreviewColorBy(e.target.value)}
-                  className="h-7 rounded-md border border-[rgba(165,195,205,0.2)] bg-[#0c1821] px-2 text-[#e7f0f3] cursor-pointer"
+                  className="terminal-input h-7 px-2"
                 >
                   {MAP_COLOR_OPTIONS.map((opt) => (
                     <option key={opt.value} value={opt.value}>
@@ -1019,13 +1022,13 @@ export function MarketOverviewPage() {
                 </select>
               </label>
 
-              <label className="inline-flex items-center gap-1.5 text-[#8ca3ae]">
+              <label className="inline-flex items-center gap-1.5 text-[var(--ink-muted)]">
                 <span>Range</span>
                 <select
                   aria-label="Preview map time range"
                   value={range}
                   onChange={(e) => setRange(e.target.value as RangePreset)}
-                  className="h-7 rounded-md border border-[rgba(165,195,205,0.2)] bg-[#0c1821] px-2 text-[#e7f0f3] cursor-pointer"
+                  className="terminal-input h-7 px-2"
                 >
                   {RANGE_OPTIONS.map((opt) => (
                     <option key={opt} value={opt}>
@@ -1036,19 +1039,19 @@ export function MarketOverviewPage() {
               </label>
 
               {range === 'Custom' && (
-                <div className="inline-flex items-center gap-1.5">
+                <div className="inline-flex items-center gap-1">
                   <input
                     type="date"
                     value={customStart}
                     onChange={(e) => setCustomDates(e.target.value, customEnd)}
-                    className="h-7 rounded border border-[rgba(165,195,205,0.2)] bg-[#0c1821] px-1.5 text-[11px] text-[#e7f0f3]"
+                    className="terminal-input h-7 px-1.5 tabular-nums"
                   />
-                  <span className="text-[#78909c]">→</span>
+                  <span className="text-[var(--ink-muted)]">–</span>
                   <input
                     type="date"
                     value={customEnd}
                     onChange={(e) => setCustomDates(customStart, e.target.value)}
-                    className="h-7 rounded border border-[rgba(165,195,205,0.2)] bg-[#0c1821] px-1.5 text-[11px] text-[#e7f0f3]"
+                    className="terminal-input h-7 px-1.5 tabular-nums"
                   />
                 </div>
               )}
@@ -1057,62 +1060,42 @@ export function MarketOverviewPage() {
         }
         footer={
           selectedPreviewStock ? (
-            <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-3 text-[13px]">
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-                <div className="flex items-center gap-2">
-                  <strong className="text-sm text-[#eef5f7]">{selectedPreviewStock.symbol}</strong>
+                <span>
+                  <strong className="text-[var(--ink)]">{selectedPreviewStock.symbol}</strong>
                   {selectedPreviewStock.name && (
-                    <span className="text-[#9eb4be]">{selectedPreviewStock.name}</span>
+                    <span className="text-[var(--ink-muted)] ml-2">{selectedPreviewStock.name}</span>
                   )}
-                </div>
-                <div className="flex flex-wrap items-center gap-3 text-[11px] text-[#b8cbd3] font-mono-num">
-                  <span>PKR {fmtNumber(selectedPreviewStock.price)}</span>
-                  <span
-                    className={
-                      (selectedPreviewStock.period_return_pct ?? 0) > 0
-                        ? 'text-[#48d5ad]'
-                        : (selectedPreviewStock.period_return_pct ?? 0) < 0
-                          ? 'text-rose-400'
-                          : 'text-[#b8cbd3]'
-                    }
-                  >
+                </span>
+                <span className="tabular-nums text-[var(--ink-muted)]">
+                  PKR {fmtNumber(selectedPreviewStock.price)} ·{' '}
+                  <span className={pctColorClass(selectedPreviewStock.period_return_pct)}>
                     {fmtPercent(selectedPreviewStock.period_return_pct)}
-                  </span>
-                  {typeof selectedPreviewStock.return_percentile === 'number' &&
-                    Number.isFinite(selectedPreviewStock.return_percentile) && (
-                      <span>P{Math.round(selectedPreviewStock.return_percentile)} pct</span>
-                    )}
-                  <span>Cap {fmtCompactPKR(selectedPreviewStock.market_cap)}</span>
-                </div>
+                  </span>{' '}
+                  · Cap {fmtCompactPKR(selectedPreviewStock.market_cap)}
+                </span>
               </div>
               <div className="flex items-center gap-2">
                 <button
                   type="button"
                   onClick={() => navigate(`/stocks/${encodeURIComponent(selectedPreviewStock.symbol)}${forwardRangeQuery}`)}
-                  className="h-7 inline-flex items-center gap-1 px-3 rounded-md bg-[#48d5ad] text-[#061318] font-semibold hover:bg-[#5ee2bc] cursor-pointer"
+                  className="terminal-btn-primary h-7 px-2.5 text-[12px] inline-flex items-center gap-1"
                 >
                   Open {selectedPreviewStock.symbol} <ExternalLink className="w-3 h-3" />
                 </button>
                 <button
                   type="button"
                   onClick={() => toggleCompare('stock', selectedPreviewStock.symbol)}
-                  className="h-7 inline-flex items-center gap-1 px-3 rounded-md border border-[rgba(165,195,205,0.22)] bg-[#0b1720] text-[#e7f0f3] hover:border-[#48d5ad]/45 cursor-pointer"
+                  className="terminal-btn h-7 px-2 text-[12px] inline-flex items-center gap-1"
                 >
-                  {hasInCompare('stock', selectedPreviewStock.symbol) ? (
-                    <>
-                      <Check className="w-3.5 h-3.5 text-[#48d5ad]" /> In Compare
-                    </>
-                  ) : (
-                    <>
-                      <Plus className="w-3.5 h-3.5" /> Add to Compare
-                    </>
-                  )}
+                  {hasInCompare('stock', selectedPreviewStock.symbol) ? 'In Compare' : '+ Compare'}
                 </button>
                 <button
                   type="button"
                   onClick={() => setSelectedPreviewSymbol(null)}
                   aria-label="Clear selected stock"
-                  className="text-[#8ca3ae] hover:text-white cursor-pointer"
+                  className="text-[var(--ink-muted)] hover:text-[var(--ink)] cursor-pointer"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -1124,17 +1107,21 @@ export function MarketOverviewPage() {
 
       {/* Market Internals */}
       {data?.internals && (
-        <div className="space-y-2">
+        <div>
           {data.internals.mode === '1d' ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 border border-[var(--border)] rounded overflow-hidden">
+              <div className="sm:border-r border-b sm:border-b-0 border-[var(--border)]">
+                <KpiCard
+                  flat
+                  label="Synthetic Cap-Weighted (1D)"
+                  value={fmtPercent(data.internals.cap_weighted_return)}
+                  delta={data.internals.cap_weighted_return}
+                  subtext="Calculated reference · not an official PSX index"
+                />
+              </div>
               <KpiCard
-                label="Synthetic Cap-Weighted Market (1D)"
-                value={fmtPercent(data.internals.cap_weighted_return)}
-                delta={data.internals.cap_weighted_return}
-                subtext="Calculated reference · not an official PSX index"
-              />
-              <KpiCard
-                label="Synthetic Equal-Weighted Market (1D)"
+                flat
+                label="Synthetic Equal-Weighted (1D)"
                 value={fmtPercent(data.internals.equal_weighted_return)}
                 delta={data.internals.equal_weighted_return}
                 subtext="Calculated reference · not an official PSX index"
@@ -1142,9 +1129,9 @@ export function MarketOverviewPage() {
             </div>
           ) : (
             <EChartBox
-              title="Market Internals · Synthetic Top-80 Market Proxies"
-              subtitle="Rebased return (%) — synthetic constituent proxies, not official PSX index histories"
-              height={320}
+              title="Market Internals · Synthetic Top-80 Proxies"
+              subtitle="Rebased return (%) — solid: equal-weighted, dashed: cap-weighted"
+              height={300}
               filename="psx-synthetic-internals"
               option={internalsOption}
             />
@@ -1154,13 +1141,13 @@ export function MarketOverviewPage() {
 
       {/* Movers */}
       <section className="space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-base font-semibold text-[#eef5f7]">Market Movers</h2>
-          <div className="flex flex-wrap items-center gap-2 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-[15px] font-semibold text-[var(--ink)]">Market Movers</h2>
+          <div className="flex flex-wrap items-center gap-2 text-[12px]">
             <select
               value={moverTopN}
               onChange={(e) => setMoverTopN(Number(e.target.value))}
-              className="h-8 rounded-lg border border-[rgba(165,195,205,0.18)] bg-[#0d1922] px-2 text-xs text-[#e7f0f3]"
+              className="terminal-input h-8 px-2"
             >
               {[5, 10, 25, 50].map((n) => (
                 <option key={n} value={n}>
@@ -1171,7 +1158,7 @@ export function MarketOverviewPage() {
             <select
               value={moverSector}
               onChange={(e) => setMoverSector(e.target.value)}
-              className="h-8 max-w-[200px] rounded-lg border border-[rgba(165,195,205,0.18)] bg-[#0d1922] px-2 text-xs text-[#e7f0f3]"
+              className="terminal-input h-8 max-w-[190px] px-2"
             >
               <option value="All sectors">All sectors</option>
               {(data?.sectors_list || []).map((s) => (
@@ -1185,21 +1172,21 @@ export function MarketOverviewPage() {
               placeholder="Min price"
               value={minPrice}
               onChange={(e) => setMinPrice(e.target.value)}
-              className="h-8 w-24 rounded-lg border border-[rgba(165,195,205,0.18)] bg-[#0d1922] px-2 text-xs text-[#e7f0f3]"
+              className="terminal-input h-8 w-24 px-2 tabular-nums"
             />
             <input
               type="number"
               placeholder="Min cap"
               value={minCap}
               onChange={(e) => setMinCap(e.target.value)}
-              className="h-8 w-28 rounded-lg border border-[rgba(165,195,205,0.18)] bg-[#0d1922] px-2 text-xs text-[#e7f0f3]"
+              className="terminal-input h-8 w-24 px-2 tabular-nums"
             />
             <input
               type="number"
               placeholder="Min 30d vol"
               value={minVol}
               onChange={(e) => setMinVol(e.target.value)}
-              className="h-8 w-28 rounded-lg border border-[rgba(165,195,205,0.18)] bg-[#0d1922] px-2 text-xs text-[#e7f0f3]"
+              className="terminal-input h-8 w-24 px-2 tabular-nums"
             />
           </div>
         </div>
@@ -1223,24 +1210,24 @@ export function MarketOverviewPage() {
       </section>
 
       {/* Optional Advanced & 52W Extremes */}
-      <div className="flex flex-wrap items-center gap-3">
-        <label className="inline-flex items-center gap-2 rounded-xl border border-[rgba(165,195,205,0.16)] bg-[#0c1821] px-3.5 py-2 text-xs text-[#c7d7de] cursor-pointer hover:border-[#48d5ad]/40">
+      <div className="flex flex-wrap items-center gap-4 text-[13px] pt-1">
+        <label className="inline-flex items-center gap-2 cursor-pointer text-[var(--ink)]">
           <input
             type="checkbox"
             checked={includeAdvanced}
             onChange={(e) => setIncludeAdvanced(e.target.checked)}
-            className="accent-[#48d5ad]"
+            className="accent-[var(--ink)]"
           />
-          Load most active &amp; highest volatility (annualized 1Y)
+          Load most active &amp; highest volatility (1Y annualized)
         </label>
-        <label className="inline-flex items-center gap-2 rounded-xl border border-[rgba(165,195,205,0.16)] bg-[#0c1821] px-3.5 py-2 text-xs text-[#c7d7de] cursor-pointer hover:border-[#48d5ad]/40">
+        <label className="inline-flex items-center gap-2 cursor-pointer text-[var(--ink)]">
           <input
             type="checkbox"
             checked={include52w}
             onChange={(e) => setInclude52w(e.target.checked)}
-            className="accent-[#48d5ad]"
+            className="accent-[var(--ink)]"
           />
-          Load 52-week highs &amp; lows from saved history
+          Load 52-week highs &amp; lows
         </label>
       </div>
 
