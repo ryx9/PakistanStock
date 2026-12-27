@@ -456,28 +456,14 @@ export function StockViewPage() {
       ) : (
         <>
           {m && (
-            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 border border-[var(--border)] rounded overflow-hidden">
-              <div className="border-r border-b lg:border-b-0 border-[var(--border)]">
-                <KpiCard flat label="Last Price" value={`PKR ${fmtNumber(m.last_price)}`} delta={m.daily_change_pct} deltaText={fmtPercent(m.daily_change_pct)} />
-              </div>
-              <div className="sm:border-r border-b lg:border-b-0 border-[var(--border)]">
-                <KpiCard flat label={`Return (${range})`} value={fmtPercent(m.selected_range_return_pct)} delta={m.selected_range_return_pct} />
-              </div>
-              <div className="border-r border-b lg:border-b-0 border-[var(--border)]">
-                <KpiCard flat label="Market Cap" value={fmtCompactPKR(m.market_cap)} />
-              </div>
-              <div className="lg:border-r border-b lg:border-b-0 border-[var(--border)]">
-                <KpiCard flat label="P/E Ratio" value={fmtNumber(m.pe_ratio)} />
-              </div>
-              <div className="border-r border-b sm:border-b-0 border-[var(--border)]">
-                <KpiCard flat label="Div Yield" value={fmtPercent(m.dividend_yield)} />
-              </div>
-              <div className="sm:border-r border-b sm:border-b-0 border-[var(--border)]">
-                <KpiCard flat label="Volatility (Ann.)" value={fmtPercent(m.volatility_pct)} subtext={`${m.sessions} sessions`} />
-              </div>
-              <div className="col-span-2 sm:col-span-1">
-                <KpiCard flat label="30d Avg Vol" value={fmtCompactNumber(m.volume_avg_30d)} />
-              </div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-x-5 gap-y-2">
+              <KpiCard label="Last Price" value={`PKR ${fmtNumber(m.last_price)}`} delta={m.daily_change_pct} deltaText={fmtPercent(m.daily_change_pct)} />
+              <KpiCard label={`Return (${range})`} value={fmtPercent(m.selected_range_return_pct)} delta={m.selected_range_return_pct} />
+              <KpiCard label="Market Cap" value={fmtCompactPKR(m.market_cap)} />
+              <KpiCard label="P/E Ratio" value={fmtNumber(m.pe_ratio)} />
+              <KpiCard label="Div Yield" value={fmtPercent(m.dividend_yield)} />
+              <KpiCard label="Volatility (Ann.)" value={fmtPercent(m.volatility_pct)} subtext={`${m.sessions} sessions`} />
+              <KpiCard label="30d Avg Vol" value={fmtCompactNumber(m.volume_avg_30d)} />
             </div>
           )}
 

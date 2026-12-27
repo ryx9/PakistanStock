@@ -345,11 +345,10 @@ export function PicksPage() {
 
   return (
     <div className="space-y-5">
-      {/* Header Meta + Actions */}
-      <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[var(--border)]">
-        <div className="text-[13px] text-[var(--ink-muted)]">
-          Deterministic 5-pillar quantitative rankings (no AI). Defaulters, illiquid, and penny stocks excluded.
-          {isFetching && data && <span className="ml-2 text-[var(--ink)]">Recalculating…</span>}
+      {/* Header Actions */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="text-[12px] text-[var(--ink-muted)]">
+          {isFetching && data ? 'Recalculating…' : ''}
         </div>
         <div className="flex items-center gap-2">
           <button
@@ -393,15 +392,12 @@ export function PicksPage() {
         </div>
 
         {activeProfile && (
-          <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-[var(--ink-muted)]">
-            <span>{activeProfile.description}</span>
-            <span className="tabular-nums">
-              Mom {(activeProfile.weights.momentum * 100).toFixed(0)}% · Risk{' '}
-              {(activeProfile.weights.risk_adjusted * 100).toFixed(0)}% · Value{' '}
-              {(activeProfile.weights.value_income * 100).toFixed(0)}% · Liq{' '}
-              {(activeProfile.weights.liquidity_scale * 100).toFixed(0)}% · Trend{' '}
-              {(activeProfile.weights.trend * 100).toFixed(0)}%
-            </span>
+          <div className="text-[12px] text-[var(--ink-muted)] tabular-nums">
+            Mom {(activeProfile.weights.momentum * 100).toFixed(0)}% · Risk{' '}
+            {(activeProfile.weights.risk_adjusted * 100).toFixed(0)}% · Value{' '}
+            {(activeProfile.weights.value_income * 100).toFixed(0)}% · Liq{' '}
+            {(activeProfile.weights.liquidity_scale * 100).toFixed(0)}% · Trend{' '}
+            {(activeProfile.weights.trend * 100).toFixed(0)}%
           </div>
         )}
 
@@ -484,35 +480,25 @@ export function PicksPage() {
         </div>
       ) : (
         <>
-          {/* KPI Strip */}
-          <div className="grid grid-cols-2 lg:grid-cols-4 border border-[var(--border)] rounded overflow-hidden">
-            <div className="border-r border-b lg:border-b-0 border-[var(--border)]">
-              <KpiCard
-                flat
-                label="Investable Universe"
-                value={`${summary?.filtered_count ?? 0} / ${summary?.qualified_count ?? 0}`}
-                subtext={`Excluded ${summary?.excluded_non_compliant ?? 0} NC · ${summary?.excluded_corp_action ?? 0} corp · ${summary?.excluded_penny_or_illiquid ?? 0} illiq`}
-              />
-            </div>
-            <div className="lg:border-r border-b lg:border-b-0 border-[var(--border)]">
-              <KpiCard
-                flat
-                label="High Conviction (≥74)"
-                value={`${summary?.high_conviction_count ?? 0}`}
-                subtext={`+${summary?.accumulate_count ?? 0} Accumulate (62–73.9)`}
-              />
-            </div>
-            <div className="border-r border-[var(--border)]">
-              <KpiCard
-                flat
-                label="KSE-100 (1Y)"
-                value={fmtPercent(kse100?.ret_1y_pct)}
-                delta={kse100?.ret_1y_pct}
-                deltaText={`3M ${fmtPercent(kse100?.ret_3m_pct)} · 6M ${fmtPercent(kse100?.ret_6m_pct)}`}
-              />
-            </div>
+          {/* Open KPI Strip */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-x-6 gap-y-2">
             <KpiCard
-              flat
+              label="Investable Universe"
+              value={`${summary?.filtered_count ?? 0} / ${summary?.qualified_count ?? 0}`}
+              subtext={`Excluded ${summary?.excluded_non_compliant ?? 0} NC · ${summary?.excluded_corp_action ?? 0} corp · ${summary?.excluded_penny_or_illiquid ?? 0} illiq`}
+            />
+            <KpiCard
+              label="High Conviction (≥74)"
+              value={`${summary?.high_conviction_count ?? 0}`}
+              subtext={`+${summary?.accumulate_count ?? 0} Accumulate (62–73.9)`}
+            />
+            <KpiCard
+              label="KSE-100 (1Y)"
+              value={fmtPercent(kse100?.ret_1y_pct)}
+              delta={kse100?.ret_1y_pct}
+              deltaText={`3M ${fmtPercent(kse100?.ret_3m_pct)} · 6M ${fmtPercent(kse100?.ret_6m_pct)}`}
+            />
+            <KpiCard
               label="Leading Sector"
               value={topSector ? topSector.sector : '—'}
               delta={topSector?.avg_ret_1y_pct ?? undefined}

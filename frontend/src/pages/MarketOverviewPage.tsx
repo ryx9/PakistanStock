@@ -740,55 +740,40 @@ export function MarketOverviewPage() {
         </div>
       )}
 
-      {/* KPI Strip */}
+      {/* Open KPI Strip */}
       {stats && (
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 border border-[var(--border)] rounded overflow-hidden">
-          <div className="border-r border-b lg:border-b-0 border-[var(--border)]">
-            <KpiCard
-              flat
-              label="Board Symbols"
-              value={stats.board_symbols.toLocaleString()}
-              subtext={`${stats.active_count.toLocaleString()} active in window`}
-            />
-          </div>
-          <div className="lg:border-r border-b lg:border-b-0 border-[var(--border)]">
-            <KpiCard
-              flat
-              label="Advancers"
-              value={stats.up.toLocaleString()}
-              delta={stats.active_count ? (stats.up / stats.active_count) * 100 : null}
-              deltaText={
-                stats.active_count ? `+${((stats.up / stats.active_count) * 100).toFixed(1)}% of active` : undefined
-              }
-            />
-          </div>
-          <div className="border-r border-b sm:border-b-0 border-[var(--border)]">
-            <KpiCard
-              flat
-              label="Decliners"
-              value={stats.down.toLocaleString()}
-              delta={stats.active_count ? -((stats.down / stats.active_count) * 100) : null}
-              deltaText={
-                stats.active_count ? `-${((stats.down / stats.active_count) * 100).toFixed(1)}% of active` : undefined
-              }
-            />
-          </div>
-          <div className="lg:border-r border-b sm:border-b-0 border-[var(--border)]">
-            <KpiCard
-              flat
-              label="Net Breadth"
-              value={`${stats.net_breadth >= 0 ? '+' : ''}${stats.net_breadth.toLocaleString()}`}
-              subtext={`${stats.flat.toLocaleString()} unchanged`}
-            />
-          </div>
-          <div className="col-span-2 sm:col-span-1">
-            <KpiCard
-              flat
-              label="History Coverage"
-              value={`${stats.history_covered.toLocaleString()} / ${stats.history_total.toLocaleString()}`}
-              subtext="Non-debt equities with bars"
-            />
-          </div>
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-x-6 gap-y-2">
+          <KpiCard
+            label="Board Symbols"
+            value={stats.board_symbols.toLocaleString()}
+            subtext={`${stats.active_count.toLocaleString()} active`}
+          />
+          <KpiCard
+            label="Advancers"
+            value={stats.up.toLocaleString()}
+            delta={stats.active_count ? (stats.up / stats.active_count) * 100 : null}
+            deltaText={
+              stats.active_count ? `+${((stats.up / stats.active_count) * 100).toFixed(1)}% of active` : undefined
+            }
+          />
+          <KpiCard
+            label="Decliners"
+            value={stats.down.toLocaleString()}
+            delta={stats.active_count ? -((stats.down / stats.active_count) * 100) : null}
+            deltaText={
+              stats.active_count ? `-${((stats.down / stats.active_count) * 100).toFixed(1)}% of active` : undefined
+            }
+          />
+          <KpiCard
+            label="Net Breadth"
+            value={`${stats.net_breadth >= 0 ? '+' : ''}${stats.net_breadth.toLocaleString()}`}
+            subtext={`${stats.flat.toLocaleString()} unchanged`}
+          />
+          <KpiCard
+            label="History Coverage"
+            value={`${stats.history_covered.toLocaleString()} / ${stats.history_total.toLocaleString()}`}
+            subtext="Equities with bars"
+          />
         </div>
       )}
 
@@ -1109,22 +1094,18 @@ export function MarketOverviewPage() {
       {data?.internals && (
         <div>
           {data.internals.mode === '1d' ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 border border-[var(--border)] rounded overflow-hidden">
-              <div className="sm:border-r border-b sm:border-b-0 border-[var(--border)]">
-                <KpiCard
-                  flat
-                  label="Synthetic Cap-Weighted (1D)"
-                  value={fmtPercent(data.internals.cap_weighted_return)}
-                  delta={data.internals.cap_weighted_return}
-                  subtext="Calculated reference · not an official PSX index"
-                />
-              </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2">
               <KpiCard
-                flat
+                label="Synthetic Cap-Weighted (1D)"
+                value={fmtPercent(data.internals.cap_weighted_return)}
+                delta={data.internals.cap_weighted_return}
+                subtext="Calculated reference"
+              />
+              <KpiCard
                 label="Synthetic Equal-Weighted (1D)"
                 value={fmtPercent(data.internals.equal_weighted_return)}
                 delta={data.internals.equal_weighted_return}
-                subtext="Calculated reference · not an official PSX index"
+                subtext="Calculated reference"
               />
             </div>
           ) : (

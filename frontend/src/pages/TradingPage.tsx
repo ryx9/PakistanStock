@@ -999,10 +999,13 @@ export function TradingPage() {
           data: items.map((i) => ({
             value: i.total_pnl,
             itemStyle: { color: i.total_pnl >= 0 ? palette.gain : palette.loss },
+            label: {
+              position: i.total_pnl >= 0 ? 'right' : 'insideLeft',
+              distance: i.total_pnl >= 0 ? 6 : -4,
+            },
           })),
           label: {
             show: true,
-            position: 'outside',
             fontSize: 10,
             color: palette.ink,
             formatter: (p: { value?: unknown }) => {
@@ -1122,37 +1125,32 @@ export function TradingPage() {
   return (
     <div className="space-y-5">
       {/* Top Action Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[var(--border)]">
-        <div className="text-[13px] text-[var(--ink-muted)]">
-          Mark-to-market P&amp;L, losses, drawdowns, fees, dividends, and actual broker fills.
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            disabled={!detail}
-            onClick={() => openNewTrade('', 'BUY')}
-            className="terminal-btn-primary h-8 px-3 text-[13px] inline-flex items-center gap-1.5 disabled:opacity-40"
-          >
-            <Plus className="w-3.5 h-3.5" /> Record Trade
-          </button>
-          <button type="button" onClick={() => setNewPortfolioOpen(true)} className="terminal-btn h-8 px-2.5 text-[13px] inline-flex items-center gap-1">
-            <Plus className="w-3.5 h-3.5" /> New Book
-          </button>
-          <button type="button" disabled={!detail} onClick={handleExportCsv} className="terminal-btn h-8 px-2.5 text-[13px] inline-flex items-center gap-1 disabled:opacity-40">
-            <Download className="w-3.5 h-3.5" /> CSV
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              void portfoliosQuery.refetch();
-              void detailQuery.refetch();
-            }}
-            aria-label="Refresh mark-to-market prices"
-            className="terminal-btn h-8 w-8 inline-flex items-center justify-center"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${detailQuery.isFetching ? 'animate-spin' : ''}`} />
-          </button>
-        </div>
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        <button
+          type="button"
+          disabled={!detail}
+          onClick={() => openNewTrade('', 'BUY')}
+          className="terminal-btn-primary h-8 px-3 text-[13px] inline-flex items-center gap-1.5 disabled:opacity-40"
+        >
+          <Plus className="w-3.5 h-3.5" /> Record Trade
+        </button>
+        <button type="button" onClick={() => setNewPortfolioOpen(true)} className="terminal-btn h-8 px-2.5 text-[13px] inline-flex items-center gap-1">
+          <Plus className="w-3.5 h-3.5" /> New Book
+        </button>
+        <button type="button" disabled={!detail} onClick={handleExportCsv} className="terminal-btn h-8 px-2.5 text-[13px] inline-flex items-center gap-1 disabled:opacity-40">
+          <Download className="w-3.5 h-3.5" /> CSV
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            void portfoliosQuery.refetch();
+            void detailQuery.refetch();
+          }}
+          aria-label="Refresh mark-to-market prices"
+          className="terminal-btn h-8 w-8 inline-flex items-center justify-center"
+        >
+          <RefreshCw className={`w-3.5 h-3.5 ${detailQuery.isFetching ? 'animate-spin' : ''}`} />
+        </button>
       </div>
 
       {toast && (
@@ -1205,23 +1203,16 @@ export function TradingPage() {
         )}
       </div>
 
-      {/* Mode Summary Line */}
+      {/* Minimal Valuation Line */}
       {detail && s && (
-        <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-[var(--ink-muted)]">
-          <span>
-            <strong className="text-[var(--ink)]">{isPaper ? 'Paper Simulation' : 'Actual Trade Ledger'}</strong>
-            {' · '}
-            {detail.portfolio.description || 'Track positions, fees, dividends, and mark-to-market P&L.'}
-          </span>
-          <span className="tabular-nums">
-            Valued {s.as_of_date}
-            {s.alpha_vs_kse100_pct !== null && (
-              <>
-                {' · '}α vs KSE-100:{' '}
-                <span className={pctColorClass(s.alpha_vs_kse100_pct)}>{fmtPercent(s.alpha_vs_kse100_pct)}</span>
-              </>
-            )}
-          </span>
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-[var(--ink-muted)] tabular-nums">
+          <span>Valued {s.as_of_date}</span>
+          {s.alpha_vs_kse100_pct !== null && (
+            <span>
+              α vs KSE-100:{' '}
+              <span className={pctColorClass(s.alpha_vs_kse100_pct)}>{fmtPercent(s.alpha_vs_kse100_pct)}</span>
+            </span>
+          )}
         </div>
       )}
 
@@ -1237,43 +1228,27 @@ export function TradingPage() {
         </div>
       )}
 
-      {/* KPI Grid — 2x4 so PKR numbers never wrap awkwardly */}
+      {/* Open KPI Strip */}
       {s && r && (
-        <div className="grid grid-cols-2 sm:grid-cols-4 border border-[var(--border)] rounded overflow-hidden">
-          <div className="border-r border-b border-[var(--border)]">
-            <KpiCard flat label="Total Equity" value={fmtPKR(s.total_equity)} subtext={`Cap in: ${fmtPKR(s.total_capital_in)}`} />
-          </div>
-          <div className="sm:border-r border-b border-[var(--border)]">
-            <KpiCard flat label="Net P&L" value={fmtPKR(s.net_pnl, true)} delta={s.net_return_pct} deltaText={`${fmtPercent(s.net_return_pct)} total return`} />
-          </div>
-          <div className="border-r border-b border-[var(--border)]">
-            <KpiCard flat label="Unrealized P&L" value={fmtPKR(s.unrealized_pnl, true)} delta={s.unrealized_pnl} deltaText={`${fmtPercent(s.unrealized_pnl_pct)} · ${s.open_winners_count}W / ${s.open_losers_count}L`} />
-          </div>
-          <div className="border-b border-[var(--border)]">
-            <KpiCard
-              flat
-              label="Realized P&L"
-              value={fmtPKR(s.realized_pnl, true)}
-              delta={s.realized_pnl}
-              deltaText={r.closed_trade_count > 0 ? `${r.closed_trade_count} closed · ${r.win_rate_pct ?? 0}% win` : 'No closed trades'}
-            />
-          </div>
-          <div className="border-r border-b sm:border-b-0 border-[var(--border)]">
-            <KpiCard flat label="Today's P&L" value={fmtPKR(s.day_pnl, true)} delta={s.day_pnl} deltaText={`${fmtPercent(s.day_pnl_pct)} session`} />
-          </div>
-          <div className="sm:border-r border-b sm:border-b-0 border-[var(--border)]">
-            <KpiCard
-              flat
-              label="Max Drawdown"
-              value={fmtPercent(s.max_drawdown_pct)}
-              delta={s.max_drawdown_pkr < 0 ? -1 : 0}
-              deltaText={s.max_drawdown_pkr < 0 ? fmtPKR(s.max_drawdown_pkr, true) : 'No drawdown'}
-            />
-          </div>
-          <div className="border-r border-[var(--border)]">
-            <KpiCard flat label="Dividends (Net)" value={fmtPKR(s.dividends_received)} subtext={`Est/yr: ${fmtPKR(s.est_annual_dividend)}`} />
-          </div>
-          <KpiCard flat label="Cash Balance" value={fmtPKR(s.cash_balance)} subtext={`Fees+Tax: ${fmtPKR(s.total_fees_paid + s.total_tax_paid)}`} />
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-6 gap-y-2">
+          <KpiCard label="Total Equity" value={fmtPKR(s.total_equity)} subtext={`Cap in: ${fmtPKR(s.total_capital_in)}`} />
+          <KpiCard label="Net P&L" value={fmtPKR(s.net_pnl, true)} delta={s.net_return_pct} deltaText={`${fmtPercent(s.net_return_pct)} total`} />
+          <KpiCard label="Unrealized P&L" value={fmtPKR(s.unrealized_pnl, true)} delta={s.unrealized_pnl} deltaText={`${fmtPercent(s.unrealized_pnl_pct)} · ${s.open_winners_count}W / ${s.open_losers_count}L`} />
+          <KpiCard
+            label="Realized P&L"
+            value={fmtPKR(s.realized_pnl, true)}
+            delta={s.realized_pnl}
+            deltaText={r.closed_trade_count > 0 ? `${r.closed_trade_count} closed · ${r.win_rate_pct ?? 0}% win` : 'None closed'}
+          />
+          <KpiCard label="Today's P&L" value={fmtPKR(s.day_pnl, true)} delta={s.day_pnl} deltaText={`${fmtPercent(s.day_pnl_pct)} session`} />
+          <KpiCard
+            label="Max Drawdown"
+            value={fmtPercent(s.max_drawdown_pct)}
+            delta={s.max_drawdown_pkr < 0 ? -1 : 0}
+            deltaText={s.max_drawdown_pkr < 0 ? fmtPKR(s.max_drawdown_pkr, true) : '—'}
+          />
+          <KpiCard label="Dividends (Net)" value={fmtPKR(s.dividends_received)} subtext={`Est/yr: ${fmtPKR(s.est_annual_dividend)}`} />
+          <KpiCard label="Cash Balance" value={fmtPKR(s.cash_balance)} subtext={`Fees+Tax: ${fmtPKR(s.total_fees_paid + s.total_tax_paid)}`} />
         </div>
       )}
 
@@ -1476,28 +1451,17 @@ export function TradingPage() {
           {subTab === 'closed' && (
             <div className="space-y-4 p-3">
               {r && (
-                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 border border-[var(--border)] rounded overflow-hidden">
-                  <div className="border-r border-b lg:border-b-0 border-[var(--border)]">
-                    <KpiCard flat label="Win Rate" value={r.win_rate_pct !== null ? `${r.win_rate_pct.toFixed(1)}%` : '—'} subtext={`${r.winning_trades}W / ${r.losing_trades}L`} />
-                  </div>
-                  <div className="lg:border-r border-b lg:border-b-0 border-[var(--border)]">
-                    <KpiCard flat label="Avg Win" value={fmtPKR(r.avg_win_pkr, true)} delta={r.avg_win_pkr} />
-                  </div>
-                  <div className="border-r border-b lg:border-b-0 border-[var(--border)]">
-                    <KpiCard flat label="Avg Loss" value={fmtPKR(r.avg_loss_pkr, true)} delta={r.avg_loss_pkr} />
-                  </div>
-                  <div className="lg:border-r border-b sm:border-b-0 border-[var(--border)]">
-                    <KpiCard
-                      flat
-                      label="Profit Factor"
-                      value={r.profit_factor !== null ? r.profit_factor.toFixed(2) : r.winning_trades > 0 && r.losing_trades === 0 ? '∞' : '—'}
-                      subtext="Gross wins / losses"
-                    />
-                  </div>
-                  <div className="border-r border-[var(--border)]">
-                    <KpiCard flat label="Largest Gain" value={r.largest_gain ? fmtPKR(r.largest_gain.total_pnl, true) : '—'} delta={r.largest_gain?.total_pnl} deltaText={r.largest_gain?.symbol || undefined} />
-                  </div>
-                  <KpiCard flat label="Largest Loss" value={r.largest_loss ? fmtPKR(r.largest_loss.total_pnl, true) : '—'} delta={r.largest_loss?.total_pnl} deltaText={r.largest_loss?.symbol || undefined} />
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-x-5 gap-y-2">
+                  <KpiCard label="Win Rate" value={r.win_rate_pct !== null ? `${r.win_rate_pct.toFixed(1)}%` : '—'} subtext={`${r.winning_trades}W / ${r.losing_trades}L`} />
+                  <KpiCard label="Avg Win" value={fmtPKR(r.avg_win_pkr, true)} delta={r.avg_win_pkr} />
+                  <KpiCard label="Avg Loss" value={fmtPKR(r.avg_loss_pkr, true)} delta={r.avg_loss_pkr} />
+                  <KpiCard
+                    label="Profit Factor"
+                    value={r.profit_factor !== null ? r.profit_factor.toFixed(2) : r.winning_trades > 0 && r.losing_trades === 0 ? '∞' : '—'}
+                    subtext="Wins / losses"
+                  />
+                  <KpiCard label="Largest Gain" value={r.largest_gain ? fmtPKR(r.largest_gain.total_pnl, true) : '—'} delta={r.largest_gain?.total_pnl} deltaText={r.largest_gain?.symbol || undefined} />
+                  <KpiCard label="Largest Loss" value={r.largest_loss ? fmtPKR(r.largest_loss.total_pnl, true) : '—'} delta={r.largest_loss?.total_pnl} deltaText={r.largest_loss?.symbol || undefined} />
                 </div>
               )}
 

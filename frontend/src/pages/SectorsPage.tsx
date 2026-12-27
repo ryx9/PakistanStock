@@ -186,10 +186,9 @@ export function SectorsPage() {
     const sectors = listQuery.data?.sectors || [];
     return (
       <div className="space-y-5">
-        <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[var(--border)]">
-          <div className="text-[13px] text-[var(--ink-muted)]">
-            Synthetic weighted sector indices, breadth, correlation, and constituents.
-            {listQuery.isFetching && listQuery.data && <span className="ml-2 text-[var(--ink)]">Updating…</span>}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="text-[12px] text-[var(--ink-muted)]">
+            {listQuery.isFetching && listQuery.data ? 'Updating…' : ''}
           </div>
           {sectors.length > 0 && (
             <select
@@ -214,16 +213,16 @@ export function SectorsPage() {
         ) : (
           <>
             {sectors.length >= 3 && (
-              <div className="grid grid-cols-1 md:grid-cols-3 border border-[var(--border)] rounded overflow-hidden">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-x-6 gap-y-2">
                 {sectors.slice(0, 3).map((s) => (
                   <Link
                     key={s.sector_name}
                     to={`/sectors/${encodeURIComponent(s.sector_name)}`}
-                    className="p-4 border-b md:border-b-0 md:border-r last:border-r-0 border-[var(--border)] hover:bg-[var(--surface-hover)] block"
+                    className="py-2.5 border-b border-[var(--border)] hover:bg-[var(--surface-hover)] block"
                   >
-                    <div className="text-[12px] text-[var(--ink-muted)] truncate">{s.sector_name}</div>
+                    <div className="text-[11px] uppercase tracking-[0.04em] text-[var(--ink-muted)] truncate">{s.sector_name}</div>
                     <div className="mt-1 flex items-baseline justify-between gap-2">
-                      <span className={`text-[20px] font-semibold tabular-nums ${pctColorClass(s.period_return_pct)}`}>
+                      <span className={`text-[18px] font-semibold tabular-nums ${pctColorClass(s.period_return_pct)}`}>
                         {fmtPercent(s.period_return_pct)}
                       </span>
                       <span className="text-[12px] text-[var(--ink-muted)] tabular-nums">{s.symbols} stocks</span>
@@ -299,24 +298,13 @@ export function SectorsPage() {
         </div>
       ) : d ? (
         <>
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 border border-[var(--border)] rounded overflow-hidden">
-            <div className="border-r border-b lg:border-b-0 border-[var(--border)]">
-              <KpiCard flat label="Constituents" value={d.summary.constituents.toLocaleString()} />
-            </div>
-            <div className="lg:border-r border-b lg:border-b-0 border-[var(--border)]">
-              <KpiCard flat label="Range Return" value={fmtPercent(d.summary.range_return_pct)} delta={d.summary.range_return_pct} />
-            </div>
-            <div className="border-r border-b lg:border-b-0 border-[var(--border)]">
-              <KpiCard flat label="Market Cap" value={fmtCompactPKR(d.summary.market_cap_total)} />
-            </div>
-            <div className="lg:border-r border-b sm:border-b-0 border-[var(--border)]">
-              <KpiCard flat label="Avg P/E" value={fmtNumber(d.summary.avg_pe)} />
-            </div>
-            <div className="border-r border-[var(--border)]">
-              <KpiCard flat label="Avg Div Yield" value={fmtPercent(d.summary.avg_dividend_yield)} />
-            </div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-x-5 gap-y-2">
+            <KpiCard label="Constituents" value={d.summary.constituents.toLocaleString()} />
+            <KpiCard label="Range Return" value={fmtPercent(d.summary.range_return_pct)} delta={d.summary.range_return_pct} />
+            <KpiCard label="Market Cap" value={fmtCompactPKR(d.summary.market_cap_total)} />
+            <KpiCard label="Avg P/E" value={fmtNumber(d.summary.avg_pe)} />
+            <KpiCard label="Avg Div Yield" value={fmtPercent(d.summary.avg_dividend_yield)} />
             <KpiCard
-              flat
               label="Advancing"
               value={fmtPercent(d.summary.advancing_share_pct, 1)}
               subtext={`+${d.summary.advances} / -${d.summary.declines}`}
@@ -379,22 +367,12 @@ export function SectorsPage() {
             </div>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-5 border border-[var(--border)] rounded overflow-hidden">
-            <div className="border-r border-b sm:border-b-0 border-[var(--border)]">
-              <KpiCard flat label="Above 50D MA" value={`${d.breadth.above50} / ${d.breadth.total_with_history}`} />
-            </div>
-            <div className="sm:border-r border-b sm:border-b-0 border-[var(--border)]">
-              <KpiCard flat label="Above 200D MA" value={`${d.breadth.above200} / ${d.breadth.total_with_history}`} />
-            </div>
-            <div className="border-r border-b sm:border-b-0 border-[var(--border)]">
-              <KpiCard flat label="Near 52W Highs" value={d.breadth.near_high.toLocaleString()} />
-            </div>
-            <div className="sm:border-r border-b sm:border-b-0 border-[var(--border)]">
-              <KpiCard flat label="Near 52W Lows" value={d.breadth.near_low.toLocaleString()} />
-            </div>
-            <div className="col-span-2 sm:col-span-1">
-              <KpiCard flat label="30d Avg Vol" value={`${fmtCompactNumber(d.summary.avg_volume_30d)} sh`} />
-            </div>
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-x-6 gap-y-2">
+            <KpiCard label="Above 50D MA" value={`${d.breadth.above50} / ${d.breadth.total_with_history}`} />
+            <KpiCard label="Above 200D MA" value={`${d.breadth.above200} / ${d.breadth.total_with_history}`} />
+            <KpiCard label="Near 52W Highs" value={d.breadth.near_high.toLocaleString()} />
+            <KpiCard label="Near 52W Lows" value={d.breadth.near_low.toLocaleString()} />
+            <KpiCard label="30d Avg Vol" value={`${fmtCompactNumber(d.summary.avg_volume_30d)} sh`} />
           </div>
 
           <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">

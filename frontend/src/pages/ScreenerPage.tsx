@@ -107,10 +107,9 @@ export function ScreenerPage() {
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[var(--border)]">
-        <div className="text-[13px] text-[var(--ink-muted)]">
-          Filter PSX equities by liquidity, valuation, dividend yield, and selected-range return.
-          {isFetching && data && <span className="ml-2 text-[var(--ink)]">Updating…</span>}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="text-[12px] text-[var(--ink-muted)]">
+          {isFetching && data ? 'Updating…' : ''}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <button type="button" onClick={resetFilters} className="terminal-btn h-8 px-2.5 text-[13px] inline-flex items-center gap-1.5">

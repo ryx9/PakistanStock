@@ -94,32 +94,18 @@ export function CoveragePage() {
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[var(--border)] text-[13px] text-[var(--ink-muted)]">
-        <span>Local SQLite inventory, sync backfill status, fetch issues, and anomaly-flagged bars.</span>
-        {isFetching && <span className="text-[var(--ink)]">Updating…</span>}
-      </div>
+      {isFetching && <div className="text-[12px] text-[var(--ink-muted)]">Updating…</div>}
 
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 border border-[var(--border)] rounded overflow-hidden">
-        <div className="border-r border-b lg:border-b-0 border-[var(--border)]">
-          <KpiCard flat label="Directory Instruments" value={t.directory_instruments.toLocaleString()} />
-        </div>
-        <div className="lg:border-r border-b lg:border-b-0 border-[var(--border)]">
-          <KpiCard
-            flat
-            label="Equities w/ History"
-            value={`${t.equities_with_history.toLocaleString()} / ${t.equities_total.toLocaleString()}`}
-            subtext={`${coveragePct.toFixed(1)}% coverage`}
-          />
-        </div>
-        <div className="border-r border-b sm:border-b-0 border-[var(--border)]">
-          <KpiCard flat label="No Bars Yet" value={t.missing_history.toLocaleString()} />
-        </div>
-        <div className="lg:border-r border-b sm:border-b-0 border-[var(--border)]">
-          <KpiCard flat label="Debt Listings" value={t.debt_listings.toLocaleString()} />
-        </div>
-        <div className="col-span-2 sm:col-span-1">
-          <KpiCard flat label="Flagged Bars" value={t.flagged_bars.toLocaleString()} />
-        </div>
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-x-6 gap-y-2">
+        <KpiCard label="Directory Instruments" value={t.directory_instruments.toLocaleString()} />
+        <KpiCard
+          label="Equities w/ History"
+          value={`${t.equities_with_history.toLocaleString()} / ${t.equities_total.toLocaleString()}`}
+          subtext={`${coveragePct.toFixed(1)}% coverage`}
+        />
+        <KpiCard label="No Bars Yet" value={t.missing_history.toLocaleString()} />
+        <KpiCard label="Debt Listings" value={t.debt_listings.toLocaleString()} />
+        <KpiCard label="Flagged Bars" value={t.flagged_bars.toLocaleString()} />
       </div>
 
       {/* Coverage Progress Bar */}

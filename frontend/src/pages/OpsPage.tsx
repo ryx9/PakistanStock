@@ -150,22 +150,17 @@ export function OpsPage() {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[var(--border)]">
-        <div className="text-[13px] text-[var(--ink-muted)]">
-          Backups, corporate actions, FBR/NCCPL FIFO tax lots, reconciliation, fundamentals, red flags, backtests, alerts, thesis, and macro context.
-        </div>
-        <div className="flex flex-wrap items-center gap-2 text-[13px]">
-          <select value={portfolioId} onChange={(e) => setPortfolioId(Number(e.target.value))} className={inputCls}>
-            {portfolios.map((p) => (
-              <option key={p.id} value={p.id}>[{p.mode.toUpperCase()}] {p.name}</option>
-            ))}
-          </select>
-          <input value={symbol} onChange={(e) => setSymbol(e.target.value.toUpperCase())} className={`${inputCls} w-24 uppercase tabular-nums`} placeholder="TICKER" />
-          <label className="inline-flex items-center gap-1.5 cursor-pointer">
-            <input type="checkbox" checked={filer} onChange={(e) => setFiler(e.target.checked)} className="accent-[var(--ink)]" />
-            ATL Filer
-          </label>
-        </div>
+      <div className="flex flex-wrap items-center justify-end gap-2 text-[13px]">
+        <select value={portfolioId} onChange={(e) => setPortfolioId(Number(e.target.value))} className={inputCls}>
+          {portfolios.map((p) => (
+            <option key={p.id} value={p.id}>[{p.mode.toUpperCase()}] {p.name}</option>
+          ))}
+        </select>
+        <input value={symbol} onChange={(e) => setSymbol(e.target.value.toUpperCase())} className={`${inputCls} w-24 uppercase tabular-nums`} placeholder="TICKER" />
+        <label className="inline-flex items-center gap-1.5 cursor-pointer">
+          <input type="checkbox" checked={filer} onChange={(e) => setFiler(e.target.checked)} className="accent-[var(--ink)]" />
+          ATL Filer
+        </label>
       </div>
 
       {msg && (
@@ -526,12 +521,12 @@ export function OpsPage() {
             <button type="submit" className={btnPrimary}>Save Version</button>
           </form>
           {fundamentals?.has_data ? (
-            <div className="grid grid-cols-2 sm:grid-cols-5 border border-[var(--border)] rounded overflow-hidden text-[13px] tabular-nums">
-              <div className="p-2.5 border-r border-b sm:border-b-0 border-[var(--border)]"><div className="text-[11px] text-[var(--ink-muted)]">ROE %</div><div>{fmtNumber(fundamentals.metrics.roe_pct)}%</div></div>
-              <div className="p-2.5 sm:border-r border-b sm:border-b-0 border-[var(--border)]"><div className="text-[11px] text-[var(--ink-muted)]">Cash Conv %</div><div>{fundamentals.is_financial_firm ? 'N/A (bank)' : fmtNumber(fundamentals.metrics.cash_conversion_pct)}</div></div>
-              <div className="p-2.5 border-r border-b sm:border-b-0 border-[var(--border)]"><div className="text-[11px] text-[var(--ink-muted)]">Debt / Equity</div><div>{fundamentals.is_financial_firm ? 'N/A (bank)' : fmtNumber(fundamentals.metrics.leverage_debt_to_equity)}</div></div>
-              <div className="p-2.5 sm:border-r border-[var(--border)]"><div className="text-[11px] text-[var(--ink-muted)]">P/E · P/B</div><div>{fmtNumber(fundamentals.metrics.pe_ratio)} · {fundamentals.metrics.negative_equity ? 'Neg Eq' : fmtNumber(fundamentals.metrics.pb_ratio)}</div></div>
-              <div className="p-2.5"><div className="text-[11px] text-[var(--ink-muted)]">Versions</div><div>{fundamentals.versions_count}</div></div>
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-x-5 gap-y-2 text-[13px] tabular-nums">
+              <div className="py-2 border-b border-[var(--border)]"><div className="text-[11px] text-[var(--ink-muted)]">ROE %</div><div>{fmtNumber(fundamentals.metrics.roe_pct)}%</div></div>
+              <div className="py-2 border-b border-[var(--border)]"><div className="text-[11px] text-[var(--ink-muted)]">Cash Conv %</div><div>{fundamentals.is_financial_firm ? 'N/A (bank)' : fmtNumber(fundamentals.metrics.cash_conversion_pct)}</div></div>
+              <div className="py-2 border-b border-[var(--border)]"><div className="text-[11px] text-[var(--ink-muted)]">Debt / Equity</div><div>{fundamentals.is_financial_firm ? 'N/A (bank)' : fmtNumber(fundamentals.metrics.leverage_debt_to_equity)}</div></div>
+              <div className="py-2 border-b border-[var(--border)]"><div className="text-[11px] text-[var(--ink-muted)]">P/E · P/B</div><div>{fmtNumber(fundamentals.metrics.pe_ratio)} · {fundamentals.metrics.negative_equity ? 'Neg Eq' : fmtNumber(fundamentals.metrics.pb_ratio)}</div></div>
+              <div className="py-2 border-b border-[var(--border)]"><div className="text-[11px] text-[var(--ink-muted)]">Versions</div><div>{fundamentals.versions_count}</div></div>
             </div>
           ) : (
             <div className="text-[13px] text-[var(--ink-muted)]">No fundamental filings entered yet for {symbol}.</div>
@@ -775,13 +770,13 @@ export function OpsPage() {
                 <h2 className="text-[14px] font-semibold">Valuation vs. Sector &amp; History — {valuation.symbol}</h2>
                 <button type="button" className={btnSubtle} onClick={() => void loadTab('context')}>Refresh {symbol}</button>
               </div>
-              <div className="grid grid-cols-2 sm:grid-cols-6 border border-[var(--border)] rounded overflow-hidden text-[13px] tabular-nums">
-                <div className="p-2.5 border-r border-b sm:border-b-0 border-[var(--border)]"><div className="text-[11px] text-[var(--ink-muted)]">P/E vs Sector</div><div>{fmtNumber(valuation.pe_ratio)}x / {fmtNumber(valuation.sector_median_pe)}x</div></div>
-                <div className="p-2.5 sm:border-r border-b sm:border-b-0 border-[var(--border)]"><div className="text-[11px] text-[var(--ink-muted)]">P/E Pct</div><div>{valuation.sector_pe_percentile !== null ? `${valuation.sector_pe_percentile}%` : '—'}</div></div>
-                <div className="p-2.5 border-r border-b sm:border-b-0 border-[var(--border)]"><div className="text-[11px] text-[var(--ink-muted)]">DY vs Sector</div><div>{fmtNumber(valuation.dividend_yield)}% / {fmtNumber(valuation.sector_median_div_yield)}%</div></div>
-                <div className="p-2.5 sm:border-r border-b sm:border-b-0 border-[var(--border)]"><div className="text-[11px] text-[var(--ink-muted)]">Own Hist P/E</div><div>{fmtNumber(valuation.own_history_pe_median)}x ({valuation.own_history_pe_samples})</div></div>
-                <div className="p-2.5 border-r border-[var(--border)]"><div className="text-[11px] text-[var(--ink-muted)]">1Y Price Pct</div><div>{valuation.price_1y_percentile !== null ? `${valuation.price_1y_percentile}%` : '—'}</div></div>
-                <div className="p-2.5"><div className="text-[11px] text-[var(--ink-muted)]">3Y Price Pct</div><div>{valuation.price_3y_percentile !== null ? `${valuation.price_3y_percentile}%` : '—'}</div></div>
+              <div className="grid grid-cols-2 sm:grid-cols-6 gap-x-5 gap-y-2 text-[13px] tabular-nums">
+                <div className="py-2 border-b border-[var(--border)]"><div className="text-[11px] text-[var(--ink-muted)]">P/E vs Sector</div><div>{fmtNumber(valuation.pe_ratio)}x / {fmtNumber(valuation.sector_median_pe)}x</div></div>
+                <div className="py-2 border-b border-[var(--border)]"><div className="text-[11px] text-[var(--ink-muted)]">P/E Pct</div><div>{valuation.sector_pe_percentile !== null ? `${valuation.sector_pe_percentile}%` : '—'}</div></div>
+                <div className="py-2 border-b border-[var(--border)]"><div className="text-[11px] text-[var(--ink-muted)]">DY vs Sector</div><div>{fmtNumber(valuation.dividend_yield)}% / {fmtNumber(valuation.sector_median_div_yield)}%</div></div>
+                <div className="py-2 border-b border-[var(--border)]"><div className="text-[11px] text-[var(--ink-muted)]">Own Hist P/E</div><div>{fmtNumber(valuation.own_history_pe_median)}x ({valuation.own_history_pe_samples})</div></div>
+                <div className="py-2 border-b border-[var(--border)]"><div className="text-[11px] text-[var(--ink-muted)]">1Y Price Pct</div><div>{valuation.price_1y_percentile !== null ? `${valuation.price_1y_percentile}%` : '—'}</div></div>
+                <div className="py-2 border-b border-[var(--border)]"><div className="text-[11px] text-[var(--ink-muted)]">3Y Price Pct</div><div>{valuation.price_3y_percentile !== null ? `${valuation.price_3y_percentile}%` : '—'}</div></div>
               </div>
             </div>
           )}

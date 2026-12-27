@@ -150,10 +150,9 @@ export function ComparePage() {
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[var(--border)]">
-        <div className="text-[13px] text-[var(--ink-muted)]">
-          Compare stocks and synthetic sector indices from a 0% baseline.
-          {isFetching && data && <span className="ml-2 text-[var(--ink)]">Updating…</span>}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="text-[12px] text-[var(--ink-muted)]">
+          {isFetching && data ? 'Updating…' : ''}
         </div>
 
         <div className="flex flex-wrap items-center gap-2 text-[13px]">
