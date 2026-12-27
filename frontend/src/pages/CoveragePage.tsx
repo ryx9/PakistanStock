@@ -1,10 +1,13 @@
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import type * as echarts from 'echarts';
+import { AlertTriangle } from 'lucide-react';
 import { api } from '../api';
 import { DataTable, type TableColumn } from '../components/DataTable';
 import { EChartBox } from '../components/EChartBox';
 import { KpiCard } from '../components/KpiCard';
+import { useTheme } from '../state/ThemeContext';
+import { chartTooltipStyle, hexAlpha } from '../utils/themeChart';
 
 const DIRECTORY_COLS: TableColumn[] = [
   { key: 'symbol', label: 'Symbol', linkType: 'stock' },
@@ -19,6 +22,7 @@ const DIRECTORY_COLS: TableColumn[] = [
 ];
 
 export function CoveragePage() {
+  const { palette } = useTheme();
   const [query, setQuery] = useState('');
   const [onlyMissing, setOnlyMissing] = useState(false);
   const [onlyAnomalies, setOnlyAnomalies] = useState(false);
@@ -26,34 +30,27 @@ export function CoveragePage() {
 
   const { data, isLoading, isFetching, error } = useQuery({
     queryKey: ['coverage', query, onlyMissing, onlyAnomalies],
-    queryFn: () =>
-      api.coverage({
-        q: query,
-        onlyMissing,
-        onlyAnomalies,
-      }),
+    queryFn: () => api.coverage({ q: query, onlyMissing, onlyAnomalies }),
   });
 
   const runHistoryOption = useMemo<echarts.EChartsCoreOption>(() => {
     const runs = [...(data?.runs || [])].reverse();
+    const mutedCol = hexAlpha(palette.ink, 0.68);
+    const gridCol = hexAlpha(palette.ink, 0.12);
     return {
-      tooltip: {
-        trigger: 'axis',
-        backgroundColor: '#10212b',
-        borderColor: 'rgba(165,195,205,0.2)',
-        textStyle: { color: '#e7f0f3', fontSize: 11 },
-      },
-      grid: { left: 48, right: 20, top: 20, bottom: 28 },
+      tooltip: { trigger: 'axis', ...chartTooltipStyle(palette) },
+      grid: { left: 48, right: 20, top: 16, bottom: 26 },
       xAxis: {
         type: 'category',
         data: runs.map((r) => `#${r.id} (${r.status})`),
-        axisLabel: { color: '#8ca3ae', fontSize: 10 },
+        axisLabel: { color: mutedCol, fontSize: 10 },
+        axisLine: { lineStyle: { color: gridCol } },
       },
       yAxis: {
         type: 'value',
         max: 100,
-        axisLabel: { color: '#8ca3ae', fontSize: 10, formatter: '{value}%' },
-        splitLine: { lineStyle: { color: 'rgba(165,195,205,0.1)' } },
+        axisLabel: { color: mutedCol, fontSize: 10, formatter: '{value}%' },
+        splitLine: { lineStyle: { color: gridCol } },
       },
       series: [
         {
@@ -64,29 +61,27 @@ export function CoveragePage() {
             return {
               value: Number(pct.toFixed(1)),
               itemStyle: {
-                color:
-                  r.status === 'complete'
-                    ? '#48d5ad'
-                    : r.status === 'partial'
-                      ? '#f3c976'
-                      : '#ff7875',
-                borderRadius: [4, 4, 0, 0],
+                color: hexAlpha(
+                  palette.ink,
+                  r.status === 'complete' ? 0.9 : r.status === 'partial' ? 0.52 : 0.25
+                ),
               },
             };
           }),
         },
       ],
     };
-  }, [data?.runs]);
+  }, [data?.runs, palette]);
 
   if (isLoading && !data) {
-    return <div className="h-96 rounded-xl bg-[#10202b] animate-pulse" />;
+    return <div className="h-96 terminal-panel animate-pulse" />;
   }
 
   if ((error && !data) || !data) {
     return (
-      <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-6 text-sm text-rose-200">
-        {error instanceof Error ? error.message : 'Failed to load coverage data.'}
+      <div className="terminal-panel p-4 flex items-center gap-2 text-[14px]">
+        <AlertTriangle className="w-4 h-4 shrink-0" />
+        <span>{error instanceof Error ? error.message : 'Failed to load coverage data.'}</span>
       </div>
     );
   }
@@ -98,65 +93,61 @@ export function CoveragePage() {
   const selectedDebtKey = activeDebtKey && debtKeys.includes(activeDebtKey) ? activeDebtKey : debtKeys[0] || '';
 
   return (
-    <div className="space-y-6">
-      <div>
-        <div className="flex items-center gap-2.5">
-          <h1 className="text-2xl font-bold tracking-tight text-[#eef5f7]">Data &amp; Coverage</h1>
-          {isFetching && (
-            <span className="rounded-full border border-[#48d5ad]/30 bg-[#48d5ad]/10 px-2 py-0.5 text-[10px] font-medium text-[#66e5c0]">
-              Updating…
-            </span>
-          )}
-        </div>
-        <p className="text-xs text-[#8ca3ae] mt-0.5">
-          Local SQLite inventory, sync backfill status, fetch issues, and anomaly-flagged bars
-        </p>
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[var(--border)] text-[13px] text-[var(--ink-muted)]">
+        <span>Local SQLite inventory, sync backfill status, fetch issues, and anomaly-flagged bars.</span>
+        {isFetching && <span className="text-[var(--ink)]">Updating…</span>}
       </div>
 
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
-        <KpiCard label="Directory Instruments" value={t.directory_instruments.toLocaleString()} />
-        <KpiCard
-          label="Equities w/ History"
-          value={`${t.equities_with_history.toLocaleString()} / ${t.equities_total.toLocaleString()}`}
-          subtext={`${coveragePct.toFixed(1)}% coverage`}
-        />
-        <KpiCard label="No Bars Yet" value={t.missing_history.toLocaleString()} />
-        <KpiCard label="Debt Listings" value={t.debt_listings.toLocaleString()} />
-        <KpiCard label="Flagged Bars" value={t.flagged_bars.toLocaleString()} />
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 border border-[var(--border)] rounded overflow-hidden">
+        <div className="border-r border-b lg:border-b-0 border-[var(--border)]">
+          <KpiCard flat label="Directory Instruments" value={t.directory_instruments.toLocaleString()} />
+        </div>
+        <div className="lg:border-r border-b lg:border-b-0 border-[var(--border)]">
+          <KpiCard
+            flat
+            label="Equities w/ History"
+            value={`${t.equities_with_history.toLocaleString()} / ${t.equities_total.toLocaleString()}`}
+            subtext={`${coveragePct.toFixed(1)}% coverage`}
+          />
+        </div>
+        <div className="border-r border-b sm:border-b-0 border-[var(--border)]">
+          <KpiCard flat label="No Bars Yet" value={t.missing_history.toLocaleString()} />
+        </div>
+        <div className="lg:border-r border-b sm:border-b-0 border-[var(--border)]">
+          <KpiCard flat label="Debt Listings" value={t.debt_listings.toLocaleString()} />
+        </div>
+        <div className="col-span-2 sm:col-span-1">
+          <KpiCard flat label="Flagged Bars" value={t.flagged_bars.toLocaleString()} />
+        </div>
       </div>
 
       {/* Coverage Progress Bar */}
-      <div className="rounded-xl border border-[rgba(165,195,205,0.14)] bg-[#0c1821] px-4 py-3 space-y-2">
-        <div className="flex items-center justify-between text-xs">
-          <span className="text-[#c7d7de] font-medium">
-            Equity History Coverage ({t.equities_with_history.toLocaleString()} of{' '}
-            {t.equities_total.toLocaleString()} non-debt symbols)
+      <div className="terminal-panel px-4 py-3 space-y-2">
+        <div className="flex items-center justify-between text-[13px]">
+          <span>
+            Equity History Coverage ({t.equities_with_history.toLocaleString()} of {t.equities_total.toLocaleString()} non-debt symbols)
           </span>
-          <span className="font-mono-num text-[#58dfb7]">{coveragePct.toFixed(1)}%</span>
+          <span className="tabular-nums font-semibold">{coveragePct.toFixed(1)}%</span>
         </div>
-        <div className="h-2.5 rounded-full bg-[#162a36] overflow-hidden">
-          <div
-            className="h-full rounded-full bg-gradient-to-r from-[#2c9f82] to-[#48d5ad]"
-            style={{ width: `${coveragePct}%` }}
-          />
+        <div className="h-2 bg-[var(--border)] overflow-hidden">
+          <div className="h-full bg-[var(--ink)]" style={{ width: `${coveragePct}%` }} />
         </div>
       </div>
 
       {latestRun && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-          <div className="lg:col-span-5 rounded-xl border border-[rgba(165,195,205,0.14)] bg-[#0c1821] p-4 space-y-3">
-            <h3 className="text-sm font-semibold text-[#eef5f7]">Latest Backfill Run</h3>
-            <div className="text-xs text-[#c7d7de] space-y-1.5">
+          <div className="lg:col-span-5 terminal-panel p-4 space-y-3">
+            <h3 className="text-[14px] font-semibold">Latest Backfill Run</h3>
+            <div className="text-[13px] space-y-1.5 tabular-nums">
               <div>
-                Run <strong className="font-mono-num">#{latestRun.id}</strong> ·{' '}
-                <span className="uppercase font-semibold text-[#58dfb7]">{latestRun.status}</span>
+                Run <strong>#{latestRun.id}</strong> · <span className="uppercase font-semibold">{latestRun.status}</span>
               </div>
-              <div className="font-mono-num text-[#8ca3ae]">
-                {latestRun.completed_symbols.toLocaleString()} / {latestRun.expected_symbols.toLocaleString()}{' '}
-                histories · {latestRun.failed_symbols.toLocaleString()} issues ·{' '}
-                {latestRun.snapshot_rows.toLocaleString()} snapshot rows
+              <div className="text-[var(--ink-muted)]">
+                {latestRun.completed_symbols.toLocaleString()} / {latestRun.expected_symbols.toLocaleString()} histories ·{' '}
+                {latestRun.failed_symbols.toLocaleString()} issues · {latestRun.snapshot_rows.toLocaleString()} snapshot rows
               </div>
-              <div className="text-[11px] text-[#78909c]">
+              <div className="text-[12px] text-[var(--ink-muted)]">
                 Started: {latestRun.started_at}
                 {latestRun.completed_at ? ` · Completed: ${latestRun.completed_at}` : ''}
               </div>
@@ -188,30 +179,20 @@ export function CoveragePage() {
 
       {/* Instrument Directory */}
       <div className="space-y-3">
-        <div className="flex flex-wrap items-center gap-3 rounded-xl border border-[rgba(165,195,205,0.14)] bg-[#0c1821] px-4 py-3 text-xs">
+        <div className="flex flex-wrap items-center gap-3 text-[13px]">
           <input
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Filter directory by symbol, company, or sector…"
-            className="h-8 w-64 rounded-lg border border-[rgba(165,195,205,0.18)] bg-[#09141c] px-3 text-[#e7f0f3]"
+            placeholder="Filter by symbol, company, or sector…"
+            className="terminal-input h-8 w-64 px-2.5"
           />
-          <label className="inline-flex items-center gap-1.5 text-[#c7d7de] cursor-pointer">
-            <input
-              type="checkbox"
-              checked={onlyMissing}
-              onChange={(e) => setOnlyMissing(e.target.checked)}
-              className="accent-[#48d5ad]"
-            />
+          <label className="inline-flex items-center gap-1.5 cursor-pointer">
+            <input type="checkbox" checked={onlyMissing} onChange={(e) => setOnlyMissing(e.target.checked)} className="accent-[var(--ink)]" />
             No saved history only
           </label>
-          <label className="inline-flex items-center gap-1.5 text-[#c7d7de] cursor-pointer">
-            <input
-              type="checkbox"
-              checked={onlyAnomalies}
-              onChange={(e) => setOnlyAnomalies(e.target.checked)}
-              className="accent-[#48d5ad]"
-            />
+          <label className="inline-flex items-center gap-1.5 cursor-pointer">
+            <input type="checkbox" checked={onlyAnomalies} onChange={(e) => setOnlyAnomalies(e.target.checked)} className="accent-[var(--ink)]" />
             Has flagged bars
           </label>
         </div>
@@ -227,17 +208,17 @@ export function CoveragePage() {
 
       {debtKeys.length > 0 && (
         <div className="space-y-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-sm font-semibold text-[#eef5f7] mr-2">Debt-Market Schedules</h2>
+          <div className="flex flex-wrap items-center gap-2 border-b border-[var(--border)]">
+            <h2 className="text-[14px] font-semibold mr-2 pb-2">Debt-Market Schedules</h2>
             {debtKeys.map((k) => (
               <button
                 key={k}
                 type="button"
                 onClick={() => setActiveDebtKey(k)}
-                className={`h-7 px-3 rounded-lg text-xs font-medium border cursor-pointer ${
+                className={`h-8 px-3 text-[13px] border-b-2 cursor-pointer ${
                   selectedDebtKey === k
-                    ? 'border-[#48d5ad]/45 bg-[#48d5ad]/15 text-[#66e5c0]'
-                    : 'border-[rgba(165,195,205,0.16)] bg-[#0c1821] text-[#8ca3ae] hover:text-white'
+                    ? 'border-[var(--ink)] text-[var(--ink)] font-semibold'
+                    : 'border-transparent text-[var(--ink-muted)] hover:text-[var(--ink)]'
                 }`}
               >
                 {k} ({data.debt_tables[k].length})

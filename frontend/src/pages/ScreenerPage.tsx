@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
-import { Grid2x2, RotateCcw } from 'lucide-react';
+import { AlertTriangle, Grid2x2, RotateCcw } from 'lucide-react';
 import { api } from '../api';
 import { DataTable, type TableColumn } from '../components/DataTable';
 import { useAppState } from '../state/AppStateContext';
@@ -107,64 +107,49 @@ export function ScreenerPage() {
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2.5">
-            <h1 className="text-2xl font-bold tracking-tight text-[#eef5f7]">Screener</h1>
-            {isFetching && data && (
-              <span className="rounded-full border border-[#48d5ad]/30 bg-[#48d5ad]/10 px-2 py-0.5 text-[10px] font-medium text-[#66e5c0]">
-                Updating…
-              </span>
-            )}
-          </div>
-          <p className="text-xs text-[#8ca3ae] mt-0.5">
-            Filter the latest PSX snapshot by liquidity, valuation, dividend yield, and selected-range return
-          </p>
+      <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[var(--border)]">
+        <div className="text-[13px] text-[var(--ink-muted)]">
+          Filter PSX equities by liquidity, valuation, dividend yield, and selected-range return.
+          {isFetching && data && <span className="ml-2 text-[var(--ink)]">Updating…</span>}
         </div>
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={resetFilters}
-            className="h-8 inline-flex items-center gap-1.5 rounded-lg border border-[rgba(165,195,205,0.18)] bg-[#0d1922] px-3 text-xs text-[#b8cbd3] hover:text-white cursor-pointer"
-          >
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" onClick={resetFilters} className="terminal-btn h-8 px-2.5 text-[13px] inline-flex items-center gap-1.5">
             <RotateCcw className="w-3.5 h-3.5" /> Reset
           </button>
           <button
             type="button"
             disabled={rows.length === 0}
             onClick={sendToMap}
-            className="h-8 inline-flex items-center gap-1.5 rounded-lg bg-[#48d5ad] px-3 text-xs font-semibold text-[#061318] hover:bg-[#5ee2bc] disabled:opacity-40 cursor-pointer"
+            className="terminal-btn-primary h-8 px-3 text-[13px] inline-flex items-center gap-1.5 disabled:opacity-40"
           >
-            <Grid2x2 className="w-3.5 h-3.5" /> Send Results to Compare &amp; Map
+            <Grid2x2 className="w-3.5 h-3.5" /> Send to Compare &amp; Map
           </button>
         </div>
       </div>
 
-      {/* Filters Card */}
-      <div className="rounded-xl border border-[rgba(165,195,205,0.14)] bg-[#0c1821] p-4 space-y-4 text-xs">
+      {/* Filters */}
+      <div className="terminal-panel p-4 space-y-3 text-[13px]">
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           <label className="space-y-1">
-            <span className="text-[#8ca3ae]">Sector</span>
+            <span className="text-[11px] uppercase tracking-wider text-[var(--ink-muted)]">Sector</span>
             <select
               value={selectedSectors[0] || ''}
               onChange={(e) => setSelectedSectors(e.target.value ? [e.target.value] : [])}
-              className="w-full h-8 rounded-lg border border-[rgba(165,195,205,0.18)] bg-[#09141c] px-2.5 text-[#e7f0f3]"
+              className="terminal-input w-full h-8 px-2 text-[13px]"
             >
               <option value="">All sectors</option>
               {(data?.available_sectors || []).map((s) => (
-                <option key={s} value={s}>
-                  {s}
-                </option>
+                <option key={s} value={s}>{s}</option>
               ))}
             </select>
           </label>
 
           <label className="space-y-1">
-            <span className="text-[#8ca3ae]">Sort by</span>
+            <span className="text-[11px] uppercase tracking-wider text-[var(--ink-muted)]">Sort by</span>
             <select
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value)}
-              className="w-full h-8 rounded-lg border border-[rgba(165,195,205,0.18)] bg-[#09141c] px-2.5 text-[#e7f0f3]"
+              className="terminal-input w-full h-8 px-2 text-[13px]"
             >
               <option value="period_return_pct">Period return (%)</option>
               <option value="market_cap">Market cap</option>
@@ -176,118 +161,62 @@ export function ScreenerPage() {
           </label>
 
           <div className="flex items-end gap-4 pb-1">
-            <label className="inline-flex items-center gap-1.5 text-[#c7d7de] cursor-pointer">
-              <input
-                type="checkbox"
-                checked={ascending}
-                onChange={(e) => setAscending(e.target.checked)}
-                className="accent-[#48d5ad]"
-              />
+            <label className="inline-flex items-center gap-1.5 cursor-pointer">
+              <input type="checkbox" checked={ascending} onChange={(e) => setAscending(e.target.checked)} className="accent-[var(--ink)]" />
               Ascending
             </label>
-            <label className="inline-flex items-center gap-1.5 text-[#c7d7de] cursor-pointer">
-              <input
-                type="checkbox"
-                checked={activeOnly}
-                onChange={(e) => setActiveOnly(e.target.checked)}
-                className="accent-[#48d5ad]"
-              />
-              Traded today only
+            <label className="inline-flex items-center gap-1.5 cursor-pointer">
+              <input type="checkbox" checked={activeOnly} onChange={(e) => setActiveOnly(e.target.checked)} className="accent-[var(--ink)]" />
+              Traded today
             </label>
           </div>
 
           <div className="flex items-end pb-1">
-            <label className="inline-flex items-center gap-1.5 text-[#c7d7de] cursor-pointer">
-              <input
-                type="checkbox"
-                checked={include52w}
-                onChange={(e) => setInclude52w(e.target.checked)}
-                className="accent-[#48d5ad]"
-              />
-              Include 52-week metrics
+            <label className="inline-flex items-center gap-1.5 cursor-pointer">
+              <input type="checkbox" checked={include52w} onChange={(e) => setInclude52w(e.target.checked)} className="accent-[var(--ink)]" />
+              Include 52W metrics
             </label>
           </div>
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3 pt-2 border-t border-[rgba(165,195,205,0.08)]">
+        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3 pt-3 border-t border-[var(--border)]">
           <label className="space-y-1">
-            <span className="text-[#8ca3ae]">Min price (PKR)</span>
-            <input
-              type="number"
-              min={0}
-              value={priceMin}
-              onChange={(e) => setPriceMin(Number(e.target.value) || 0)}
-              className="w-full h-8 rounded-lg border border-[rgba(165,195,205,0.18)] bg-[#09141c] px-2.5 text-[#e7f0f3]"
-            />
+            <span className="text-[11px] text-[var(--ink-muted)]">Min price</span>
+            <input type="number" min={0} value={priceMin} onChange={(e) => setPriceMin(Number(e.target.value) || 0)} className="terminal-input w-full h-8 px-2 tabular-nums" />
           </label>
           <label className="space-y-1">
-            <span className="text-[#8ca3ae]">Min market cap</span>
-            <input
-              type="number"
-              min={0}
-              value={capMin}
-              onChange={(e) => setCapMin(Number(e.target.value) || 0)}
-              className="w-full h-8 rounded-lg border border-[rgba(165,195,205,0.18)] bg-[#09141c] px-2.5 text-[#e7f0f3]"
-            />
+            <span className="text-[11px] text-[var(--ink-muted)]">Min cap</span>
+            <input type="number" min={0} value={capMin} onChange={(e) => setCapMin(Number(e.target.value) || 0)} className="terminal-input w-full h-8 px-2 tabular-nums" />
           </label>
           <label className="space-y-1">
-            <span className="text-[#8ca3ae]">Min 30d avg vol</span>
-            <input
-              type="number"
-              min={0}
-              value={volumeMin}
-              onChange={(e) => setVolumeMin(Number(e.target.value) || 0)}
-              className="w-full h-8 rounded-lg border border-[rgba(165,195,205,0.18)] bg-[#09141c] px-2.5 text-[#e7f0f3]"
-            />
+            <span className="text-[11px] text-[var(--ink-muted)]">Min 30d vol</span>
+            <input type="number" min={0} value={volumeMin} onChange={(e) => setVolumeMin(Number(e.target.value) || 0)} className="terminal-input w-full h-8 px-2 tabular-nums" />
           </label>
           <label className="space-y-1">
-            <span className="text-[#8ca3ae]">Max P/E (0 = off)</span>
-            <input
-              type="number"
-              min={0}
-              step="0.5"
-              value={peMax}
-              onChange={(e) => setPeMax(Number(e.target.value) || 0)}
-              className="w-full h-8 rounded-lg border border-[rgba(165,195,205,0.18)] bg-[#09141c] px-2.5 text-[#e7f0f3]"
-            />
+            <span className="text-[11px] text-[var(--ink-muted)]">Max P/E (0=off)</span>
+            <input type="number" min={0} step="0.5" value={peMax} onChange={(e) => setPeMax(Number(e.target.value) || 0)} className="terminal-input w-full h-8 px-2 tabular-nums" />
           </label>
           <label className="space-y-1">
-            <span className="text-[#8ca3ae]">Min div yield (%)</span>
-            <input
-              type="number"
-              min={0}
-              step="0.5"
-              value={dividendMin}
-              onChange={(e) => setDividendMin(Number(e.target.value) || 0)}
-              className="w-full h-8 rounded-lg border border-[rgba(165,195,205,0.18)] bg-[#09141c] px-2.5 text-[#e7f0f3]"
-            />
+            <span className="text-[11px] text-[var(--ink-muted)]">Min div %</span>
+            <input type="number" min={0} step="0.5" value={dividendMin} onChange={(e) => setDividendMin(Number(e.target.value) || 0)} className="terminal-input w-full h-8 px-2 tabular-nums" />
           </label>
           <label className="space-y-1">
-            <span className="text-[#8ca3ae]">Min return (%)</span>
-            <input
-              type="number"
-              value={returnMin}
-              onChange={(e) => setReturnMin(Number(e.target.value))}
-              className="w-full h-8 rounded-lg border border-[rgba(165,195,205,0.18)] bg-[#09141c] px-2.5 text-[#e7f0f3]"
-            />
+            <span className="text-[11px] text-[var(--ink-muted)]">Min ret %</span>
+            <input type="number" value={returnMin} onChange={(e) => setReturnMin(Number(e.target.value))} className="terminal-input w-full h-8 px-2 tabular-nums" />
           </label>
           <label className="space-y-1">
-            <span className="text-[#8ca3ae]">Max return (%)</span>
-            <input
-              type="number"
-              value={returnMax}
-              onChange={(e) => setReturnMax(Number(e.target.value))}
-              className="w-full h-8 rounded-lg border border-[rgba(165,195,205,0.18)] bg-[#09141c] px-2.5 text-[#e7f0f3]"
-            />
+            <span className="text-[11px] text-[var(--ink-muted)]">Max ret %</span>
+            <input type="number" value={returnMax} onChange={(e) => setReturnMax(Number(e.target.value))} className="terminal-input w-full h-8 px-2 tabular-nums" />
           </label>
         </div>
       </div>
 
       {isLoading && !data ? (
-        <div className="h-96 rounded-xl bg-[#10202b] animate-pulse" />
+        <div className="h-96 terminal-panel animate-pulse" />
       ) : error && !data ? (
-        <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-6 text-sm text-rose-200">
-          {error instanceof Error ? error.message : 'Screener failed.'}
+        <div className="terminal-panel p-4 flex items-center gap-2 text-[14px]">
+          <AlertTriangle className="w-4 h-4 shrink-0" />
+          <span>{error instanceof Error ? error.message : 'Screener failed.'}</span>
         </div>
       ) : (
         <DataTable
