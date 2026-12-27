@@ -12,6 +12,7 @@ import { SectorsPage } from './pages/SectorsPage';
 import { StockViewPage } from './pages/StockViewPage';
 import { TradingPage } from './pages/TradingPage';
 import { AppStateProvider } from './state/AppStateContext';
+import { ThemeProvider } from './state/ThemeContext';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -29,6 +30,7 @@ const queryClient = new QueryClient({
 export function App() {
   return (
     <QueryClientProvider client={queryClient}>
+      <ThemeProvider>
       <BrowserRouter>
         <AppStateProvider>
           <Layout>
@@ -50,6 +52,7 @@ export function App() {
           </Layout>
         </AppStateProvider>
       </BrowserRouter>
+      </ThemeProvider>
     </QueryClientProvider>
   );
 }

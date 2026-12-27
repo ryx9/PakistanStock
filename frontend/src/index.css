@@ -1,52 +1,226 @@
 @import "tailwindcss";
+@import "@fontsource/ibm-plex-sans/400.css";
+@import "@fontsource/ibm-plex-sans/500.css";
+@import "@fontsource/ibm-plex-sans/600.css";
+@import "@fontsource/ibm-plex-sans/700.css";
+
+@theme {
+  --font-sans: "IBM Plex Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "IBM Plex Sans", system-ui, -apple-system, sans-serif;
+  --color-bg: var(--bg);
+  --color-ink: var(--ink);
+  --color-gain: var(--gain);
+  --color-loss: var(--loss);
+  --color-border: var(--border);
+  --color-muted: var(--muted);
+  --color-hover: var(--hover);
+  --radius-sm: 4px;
+  --radius-md: 6px;
+}
 
 @layer base {
   :root {
-    --bg-canvas: #071017;
-    --bg-surface: #0d1922;
-    --bg-elevated: #12222d;
-    --border-subtle: rgba(165, 195, 205, 0.14);
-    --text-primary: #e7f0f3;
-    --text-muted: #8ca3ae;
-    --accent-emerald: #48d5ad;
-    --accent-coral: #ff7875;
-    --accent-blue: #8da4ff;
+    --bg: #FAFAF8;
+    --ink: #1B1C1A;
+    --gain: #137A4B;
+    --loss: #B3362D;
+
+    --border: color-mix(in srgb, var(--ink) 12%, transparent);
+    --hover: color-mix(in srgb, var(--ink) 5%, transparent);
+    --muted: color-mix(in srgb, var(--ink) 68%, transparent);
+    --ink-soft: color-mix(in srgb, var(--ink) 20%, transparent);
+    --ink-faint: color-mix(in srgb, var(--ink) 8%, transparent);
+    --gain-bg: color-mix(in srgb, var(--gain) 10%, transparent);
+    --loss-bg: color-mix(in srgb, var(--loss) 10%, transparent);
+    --surface: var(--bg);
+
+    --radius-control: 4px;
+    --radius-panel: 6px;
+
+    color-scheme: light;
+  }
+
+  :root.dark,
+  :root[data-theme="dark"] {
+    --bg: #141514;
+    --ink: #E6E6E2;
+    --gain: #4CBB85;
+    --loss: #E8746A;
+
+    color-scheme: dark;
+  }
+
+  html {
+    font-family: "IBM Plex Sans", system-ui, -apple-system, sans-serif;
+    font-size: 14px;
+    background-color: var(--bg);
+    color: var(--ink);
+    -webkit-font-smoothing: antialiased;
+    overflow-x: clip;
   }
 
   body {
-    font-family: 'Inter', system-ui, -apple-system, sans-serif;
-    background:
-      radial-gradient(ellipse at 85% -10%, rgba(32, 113, 107, 0.16), transparent 40%),
-      radial-gradient(ellipse at 10% 10%, rgba(40, 88, 130, 0.08), transparent 35%),
-      linear-gradient(180deg, #08121a 0%, #071017 100%);
-    color: var(--text-primary);
+    margin: 0;
     min-height: 100vh;
+    background-color: var(--bg);
+    color: var(--ink);
+    font-size: 14px;
+    line-height: 1.45;
+    overflow-x: clip;
   }
 
-  .font-mono-num {
-    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
-    font-variant-numeric: tabular-nums;
+  * {
+    border-color: var(--border);
   }
 
-  .tabular-nums {
-    font-variant-numeric: tabular-nums;
+  :focus-visible {
+    outline: 2px solid var(--ink);
+    outline-offset: 2px;
   }
+
+  button,
+  a,
+  select,
+  input,
+  textarea {
+    font-family: inherit;
+  }
+
+  ::selection {
+    background-color: var(--ink);
+    color: var(--bg);
+  }
+}
+
+.font-mono-num,
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.terminal-btn-primary {
+  background-color: var(--ink);
+  color: var(--bg);
+  border: 1px solid var(--ink);
+  border-radius: var(--radius-control);
+  font-weight: 500;
+  transition: opacity 120ms ease;
+}
+.terminal-btn-primary:hover:not(:disabled) {
+  opacity: 0.86;
+}
+.terminal-btn-primary:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.terminal-btn {
+  background-color: transparent;
+  color: var(--ink);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  font-weight: 500;
+  transition: background-color 120ms ease;
+}
+.terminal-btn:hover:not(:disabled) {
+  background-color: var(--hover);
+}
+.terminal-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.terminal-input {
+  background-color: var(--bg);
+  color: var(--ink);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+}
+.terminal-input::placeholder {
+  color: var(--muted);
+}
+
+.terminal-panel {
+  background-color: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+}
+
+.terminal-link {
+  color: var(--ink);
+  text-decoration: underline;
+  text-decoration-color: var(--border);
+  text-underline-offset: 2px;
+}
+.terminal-link:hover {
+  text-decoration-color: var(--ink);
+}
+
+.text-gain {
+  color: var(--gain);
+}
+.text-loss {
+  color: var(--loss);
+}
+.text-muted {
+  color: var(--muted);
+}
+
+/* Sticky table headers and first column */
+.terminal-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.terminal-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background-color: var(--bg);
+  border-bottom: 1px solid var(--border);
+  color: var(--muted);
+  font-weight: 500;
+  font-size: 12px;
+  padding: 8px 12px;
+  white-space: nowrap;
+}
+.terminal-table tbody td {
+  border-bottom: 1px solid var(--border);
+  padding: 7px 12px;
+  white-space: nowrap;
+  color: var(--ink);
+}
+.terminal-table tbody tr:hover td {
+  background-color: var(--hover);
+}
+.terminal-table tbody tr[data-selected="true"] td {
+  background-color: var(--hover);
+}
+.terminal-table .sticky-col {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background-color: var(--bg);
+}
+.terminal-table thead th.sticky-col {
+  z-index: 3;
+}
+.terminal-table tbody tr:hover td.sticky-col {
+  background-color: color-mix(in srgb, var(--ink) 5%, var(--bg));
 }
 
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;
 }
-
 ::-webkit-scrollbar-track {
-  background: #08121a;
+  background: var(--bg);
 }
-
 ::-webkit-scrollbar-thumb {
-  background: rgba(145, 166, 176, 0.25);
-  border-radius: 9999px;
+  background: color-mix(in srgb, var(--ink) 20%, transparent);
+  border-radius: 4px;
 }
-
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(145, 166, 176, 0.42);
+  background: color-mix(in srgb, var(--ink) 35%, transparent);
 }

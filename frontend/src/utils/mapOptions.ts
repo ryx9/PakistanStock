@@ -1,3 +1,5 @@
+import type { ThemePalette } from '../state/ThemeContext';
+import { hexAlpha } from './themeChart';
 import { fmtNumber, fmtPercent } from './format';
 
 export const MAP_SIZE_OPTIONS = [
@@ -33,39 +35,72 @@ export function isPercentileMapColor(colorBy: string): boolean {
   return colorBy === 'Return percentile';
 }
 
+/**
+ * Color treemap/heatmap cells strictly using the 4 theme tokens:
+ * - Returns/direction: gain/loss at varying opacity
+ * - Non-return metrics: shades of text color at varying opacity
+ */
 export function colorForMapValue(
   val: number | null | undefined,
   colorBy: string,
   threshold = 10,
-  isMatched = true
+  isMatched = true,
+  palette?: ThemePalette
 ): string {
-  if (!isMatched) return '#16252e';
-  if (val === null || val === undefined || !Number.isFinite(val)) return '#223642';
+  const ink = palette?.ink || '#E6E6E2';
+  const gain = palette?.gain || '#4CBB85';
+  const loss = palette?.loss || '#E8746A';
+
+  if (!isMatched) return hexAlpha(ink, 0.04);
+  if (val === null || val === undefined || !Number.isFinite(val)) return hexAlpha(ink, 0.08);
 
   if (isPercentileMapColor(colorBy)) {
-    if (val >= 80) return '#1fa97f';
-    if (val >= 60) return '#247f69';
-    if (val >= 40) return '#233b45';
-    if (val >= 20) return '#a14348';
-    return '#d65254';
+    if (val >= 80) return hexAlpha(gain, 0.72);
+    if (val >= 60) return hexAlpha(gain, 0.44);
+    if (val >= 40) return hexAlpha(ink, 0.14);
+    if (val >= 20) return hexAlpha(loss, 0.44);
+    return hexAlpha(loss, 0.72);
   }
 
   if (isDivergingMapColor(colorBy)) {
     const ratio = Math.max(-1, Math.min(1, val / Math.max(1, threshold)));
-    if (ratio > 0.5) return '#1fa97f';
-    if (ratio > 0.15) return '#247f69';
-    if (ratio > 0) return '#275953';
-    if (ratio < -0.5) return '#d65254';
-    if (ratio < -0.15) return '#a14348';
-    if (ratio < 0) return '#67363d';
-    return '#233b45';
+    if (ratio > 0.5) return hexAlpha(gain, 0.72);
+    if (ratio > 0.15) return hexAlpha(gain, 0.44);
+    if (ratio > 0) return hexAlpha(gain, 0.22);
+    if (ratio < -0.5) return hexAlpha(loss, 0.72);
+    if (ratio < -0.15) return hexAlpha(loss, 0.44);
+    if (ratio < 0) return hexAlpha(loss, 0.22);
+    return hexAlpha(ink, 0.12);
   }
 
-  // Sequential blue-teal scale for RSI / Volatility / P/E / Dividend Yield
-  if (val > 70) return '#2a7bb5';
-  if (val > 40) return '#255c87';
-  if (val > 15) return '#1f4463';
-  return '#1a3247';
+  // Non-return metrics: shades of text color
+  if (val > 70) return hexAlpha(ink, 0.42);
+  if (val > 40) return hexAlpha(ink, 0.28);
+  if (val > 15) return hexAlpha(ink, 0.18);
+  return hexAlpha(ink, 0.09);
+}
+
+/** High-contrast label color for a given map cell value/theme. */
+export function mapLabelColor(
+  val: number | null | undefined,
+  colorBy: string,
+  threshold = 10,
+  palette?: ThemePalette
+): string {
+  const ink = palette?.ink || '#E6E6E2';
+  const bg = palette?.bg || '#141514';
+  const isDark = palette?.isDark ?? true;
+  if (val === null || val === undefined || !Number.isFinite(val)) return ink;
+  if (!isDark && (isDivergingMapColor(colorBy) || isPercentileMapColor(colorBy))) {
+    const strongPos = isPercentileMapColor(colorBy)
+      ? val >= 80
+      : val / Math.max(1, threshold) > 0.5;
+    const strongNeg = isPercentileMapColor(colorBy)
+      ? val < 20
+      : val / Math.max(1, threshold) < -0.5;
+    if (strongPos || strongNeg) return bg;
+  }
+  return ink;
 }
 
 export function formatMapMetric(

@@ -35,17 +35,17 @@ export function fmtPercent(value: unknown, decimals = 2): string {
   if (value === null || value === undefined || value === '') return '—';
   const num = Number(value);
   if (!Number.isFinite(num)) return '—';
-  const sign = num > 0 ? '+' : '';
-  return `${sign}${num.toFixed(decimals)}%`;
+  const sign = num > 0 ? '+' : num < 0 ? '-' : '';
+  return `${sign}${Math.abs(num).toFixed(decimals)}%`;
 }
 
 export function pctColorClass(value: unknown): string {
-  if (value === null || value === undefined || value === '') return 'text-[#8ca3ae]';
+  if (value === null || value === undefined || value === '') return 'text-muted';
   const num = Number(value);
-  if (!Number.isFinite(num)) return 'text-[#8ca3ae]';
-  if (num > 0) return 'text-[#48d5ad]';
-  if (num < 0) return 'text-[#ff7875]';
-  return 'text-[#8ca3ae]';
+  if (!Number.isFinite(num)) return 'text-muted';
+  if (num > 0) return 'text-gain';
+  if (num < 0) return 'text-loss';
+  return 'text-muted';
 }
 
 export function downloadCsv(
