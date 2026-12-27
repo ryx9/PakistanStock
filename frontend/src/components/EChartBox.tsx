@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import * as echarts from 'echarts';
 import { Camera } from 'lucide-react';
+import { useTheme } from '../state/ThemeContext';
 
 interface EChartBoxProps {
   option: echarts.EChartsCoreOption;
@@ -29,6 +30,7 @@ export function EChartBox({
   onPointDoubleClick,
   className = '',
 }: EChartBoxProps) {
+  const { palette } = useTheme();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<echarts.ECharts | null>(null);
   const clickHandlerRef = useRef(onPointClick);
@@ -71,8 +73,16 @@ export function EChartBox({
   useEffect(() => {
     const chart = chartRef.current;
     if (!chart) return;
-    chart.setOption(option, { notMerge: true });
-  }, [option]);
+    const mergedOption: echarts.EChartsCoreOption = {
+      backgroundColor: 'transparent',
+      textStyle: {
+        fontFamily: 'IBM Plex Sans, system-ui, sans-serif',
+        color: palette.ink,
+      },
+      ...option,
+    };
+    chart.setOption(mergedOption, { notMerge: true });
+  }, [option, palette]);
 
   const handleDownloadPng = () => {
     const chart = chartRef.current;
@@ -80,7 +90,7 @@ export function EChartBox({
     const dataUrl = chart.getDataURL({
       type: 'png',
       pixelRatio: 2,
-      backgroundColor: '#0b161f',
+      backgroundColor: palette.bg,
     });
     const link = document.createElement('a');
     link.href = dataUrl;
@@ -91,22 +101,25 @@ export function EChartBox({
   };
 
   return (
-    <div
-      className={`rounded-xl border border-[rgba(165,195,205,0.14)] bg-[#0c1821]/90 overflow-hidden ${className}`}
-    >
+    <div className={`terminal-panel overflow-hidden ${className}`}>
       {(title || subtitle || headerRight) && (
-        <div className="flex flex-wrap items-center justify-between gap-2 px-4 pt-3.5 pb-2">
-          <div>
-            {title && <h3 className="text-sm font-semibold text-[#e7f0f3] tracking-tight">{title}</h3>}
-            {subtitle && <p className="text-xs text-[#8ca3ae] mt-0.5">{subtitle}</p>}
+        <div className="flex flex-wrap items-center justify-between gap-2 px-3 pt-3 pb-2 border-b border-[var(--border)]">
+          <div className="min-w-0">
+            {title && (
+              <h3 className="text-[14px] font-semibold text-[var(--ink)] tracking-tight leading-snug">
+                {title}
+              </h3>
+            )}
+            {subtitle && <p className="text-[12px] text-muted mt-0.5">{subtitle}</p>}
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
             {headerRight}
             <button
               type="button"
               onClick={handleDownloadPng}
               title="Export chart as PNG"
-              className="inline-flex items-center gap-1 rounded-md border border-[rgba(165,195,205,0.16)] bg-[#11222d] px-2 py-1 text-[11px] font-medium text-[#b8cbd3] hover:text-white hover:border-[#48d5ad]/40 transition cursor-pointer"
+              aria-label="Export chart as PNG"
+              className="terminal-btn h-7 inline-flex items-center gap-1 px-2 text-[12px] cursor-pointer"
             >
               <Camera className="w-3.5 h-3.5" />
               PNG
@@ -115,17 +128,16 @@ export function EChartBox({
         </div>
       )}
       {subHeader && (
-        <div className="border-y border-[rgba(165,195,205,0.12)] bg-[#09141c]/75 px-4 py-2">
-          {subHeader}
-        </div>
+        <div className="border-b border-[var(--border)] px-3 py-2">{subHeader}</div>
       )}
-      <div className="relative">
+      <div className="relative p-1">
         {!title && !subtitle && !headerRight && (
           <button
             type="button"
             onClick={handleDownloadPng}
             title="Export chart as PNG"
-            className="absolute right-3 top-2.5 z-10 inline-flex items-center gap-1 rounded-md border border-[rgba(165,195,205,0.16)] bg-[#11222d]/90 px-2 py-1 text-[11px] font-medium text-[#b8cbd3] hover:text-white hover:border-[#48d5ad]/40 transition cursor-pointer"
+            aria-label="Export chart as PNG"
+            className="terminal-btn absolute right-2 top-2 z-10 h-7 inline-flex items-center gap-1 px-2 text-[12px] bg-[var(--bg)] cursor-pointer"
           >
             <Camera className="w-3.5 h-3.5" />
             PNG
@@ -134,9 +146,7 @@ export function EChartBox({
         <div ref={containerRef} style={{ width: '100%', height }} />
       </div>
       {footer && (
-        <div className="border-t border-[rgba(165,195,205,0.12)] bg-[#0a1822] px-4 py-2.5">
-          {footer}
-        </div>
+        <div className="border-t border-[var(--border)] px-3 py-2">{footer}</div>
       )}
     </div>
   );

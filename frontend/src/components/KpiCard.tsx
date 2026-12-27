@@ -10,15 +10,17 @@ interface KpiCardProps {
 
 export function KpiCard({ label, value, subtext, delta, deltaText }: KpiCardProps) {
   return (
-    <div className="rounded-xl border border-[rgba(165,195,205,0.14)] bg-gradient-to-br from-[#11232e] to-[#0c1821] px-4 py-3.5">
-      <div className="text-[11px] font-medium uppercase tracking-wider text-[#8ca3ae]">{label}</div>
-      <div className="mt-1 text-xl font-semibold text-[#eef5f7] font-mono-num tracking-tight">
+    <div className="border-b border-[var(--border)] py-2.5 pr-4 min-w-0">
+      <div className="text-[11px] font-medium uppercase tracking-[0.04em] text-muted truncate">
+        {label}
+      </div>
+      <div className="mt-1 text-[17px] leading-tight font-semibold text-[var(--ink)] tabular-nums whitespace-nowrap overflow-hidden text-ellipsis">
         {value}
       </div>
       {(deltaText || subtext) && (
         <div
-          className={`mt-1 text-xs font-mono-num ${
-            delta !== undefined ? pctColorClass(delta) : 'text-[#8ca3ae]'
+          className={`mt-1 text-[12px] leading-tight tabular-nums truncate ${
+            delta !== undefined ? pctColorClass(delta) : 'text-muted'
           }`}
         >
           {deltaText || subtext}

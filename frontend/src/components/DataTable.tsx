@@ -107,7 +107,6 @@ function formatCell(value: unknown, col: TableColumn): string {
   if (value === null || value === undefined || value === '') return '—';
   switch (col.format) {
     case 'price':
-      return fmtNumber(value, col.decimals ?? 2);
     case 'number':
       return fmtNumber(value, col.decimals ?? 2);
     case 'integer':
@@ -141,10 +140,7 @@ export function DataTable<T extends object>({
 }: DataTableProps<T>) {
   const rows = rawRows as Array<Record<string, unknown>>;
   const { hasInCompare, toggleCompare } = useAppState();
-  const columns = useMemo(
-    () => providedColumns || inferColumns(rows),
-    [providedColumns, rows]
-  );
+  const columns = useMemo(() => providedColumns || inferColumns(rows), [providedColumns, rows]);
 
   const [search, setSearch] = useState('');
   const [sortKey, setSortKey] = useState<string>(defaultSortKey || '');
@@ -283,22 +279,22 @@ export function DataTable<T extends object>({
         : 'sector');
 
   return (
-    <div className="rounded-xl border border-[rgba(165,195,205,0.14)] bg-[#0c1821]/90 overflow-visible">
-      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-b border-[rgba(165,195,205,0.1)]">
-        <div>
-          {title && <h3 className="text-sm font-semibold text-[#e7f0f3] tracking-tight">{title}</h3>}
-          <p className="text-xs text-[#8ca3ae]">
+    <div className="terminal-panel overflow-visible">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 border-b border-[var(--border)]">
+        <div className="min-w-0">
+          {title && <h3 className="text-[14px] font-semibold text-[var(--ink)]">{title}</h3>}
+          <p className="text-[12px] text-muted tabular-nums">
             {subtitle ? `${subtitle} · ` : ''}
-            <span className="font-mono-num text-[#c7d7de]">{filtered.length.toLocaleString()}</span>{' '}
+            <span className="text-[var(--ink)] font-medium">{filtered.length.toLocaleString()}</span>{' '}
             {filtered.length === 1 ? 'row' : 'rows'}
-            {filtered.length > 0 && ` (showing ${startIdx + 1}–${Math.min(startIdx + pageSize, filtered.length)})`}
+            {filtered.length > 0 && ` (${startIdx + 1}–${Math.min(startIdx + pageSize, filtered.length)})`}
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
           {headerActions}
           <div className="relative">
-            <Search className="w-3.5 h-3.5 text-[#7f97a3] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <Search className="w-3.5 h-3.5 text-muted absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               value={search}
@@ -307,23 +303,23 @@ export function DataTable<T extends object>({
                 setPage(1);
               }}
               placeholder="Search table…"
-              className="h-8 w-44 sm:w-52 rounded-lg border border-[rgba(165,195,205,0.16)] bg-[#09141c] pl-8 pr-7 text-xs text-[#e7f0f3] placeholder-[#68818d] focus:outline-none focus:border-[#48d5ad]/60"
+              className="terminal-input h-7 w-36 sm:w-44 pl-7 pr-6 text-[13px]"
             />
             {search && (
               <button
                 type="button"
+                aria-label="Clear search"
                 onClick={() => {
                   setSearch('');
                   setPage(1);
                 }}
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-[#7f97a3] hover:text-white cursor-pointer"
+                className="absolute right-1.5 top-1/2 -translate-y-1/2 text-muted hover:text-[var(--ink)] cursor-pointer"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
             )}
           </div>
 
-          {/* Column Filter Popover */}
           <div className="relative">
             <button
               type="button"
@@ -331,23 +327,22 @@ export function DataTable<T extends object>({
                 setShowFilterPicker((v) => !v);
                 setShowColPicker(false);
               }}
-              className={`h-8 inline-flex items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition cursor-pointer ${
-                hasActiveFilter
-                  ? 'border-[#48d5ad]/50 bg-[#48d5ad]/12 text-[#7de5c7]'
-                  : 'border-[rgba(165,195,205,0.16)] bg-[#10202a] text-[#b8cbd3] hover:text-white'
+              className={`h-7 inline-flex items-center gap-1 px-2 text-[12px] cursor-pointer ${
+                hasActiveFilter ? 'terminal-btn-primary' : 'terminal-btn'
               }`}
             >
               <Filter className="w-3.5 h-3.5" />
               Filter
             </button>
             {showFilterPicker && (
-              <div className="absolute right-0 top-10 z-30 w-72 rounded-xl border border-[rgba(165,195,205,0.2)] bg-[#0f1f29] p-3 shadow-2xl space-y-2.5">
+              <div className="terminal-panel absolute right-0 top-9 z-30 w-68 p-3 space-y-2 bg-[var(--bg)]">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-[#e7f0f3]">Column filter</span>
+                  <span className="text-[12px] font-semibold">Column filter</span>
                   <button
                     type="button"
+                    aria-label="Close filter"
                     onClick={() => setShowFilterPicker(false)}
-                    className="text-[#8ca3ae] hover:text-white cursor-pointer"
+                    className="text-muted hover:text-[var(--ink)] cursor-pointer"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -360,7 +355,7 @@ export function DataTable<T extends object>({
                     setFilterText('');
                     setPage(1);
                   }}
-                  className="w-full h-8 rounded-lg border border-[rgba(165,195,205,0.18)] bg-[#09141c] px-2 text-xs text-[#e7f0f3]"
+                  className="terminal-input w-full h-7 px-2 text-[12px]"
                 >
                   <option value="">No column filter</option>
                   {columns.map((c) => (
@@ -370,14 +365,14 @@ export function DataTable<T extends object>({
                   ))}
                 </select>
                 {filterCol && isNumericFilterCol && (
-                  <div className="flex gap-2">
+                  <div className="flex gap-1.5">
                     <select
                       value={filterOp}
                       onChange={(e) => {
                         setFilterOp(e.target.value as '≥' | '>' | '=' | '<' | '≤');
                         setPage(1);
                       }}
-                      className="w-16 h-8 rounded-lg border border-[rgba(165,195,205,0.18)] bg-[#09141c] px-2 text-xs text-[#e7f0f3]"
+                      className="terminal-input w-14 h-7 px-1.5 text-[12px]"
                     >
                       {['≥', '>', '=', '<', '≤'].map((op) => (
                         <option key={op} value={op}>
@@ -394,7 +389,7 @@ export function DataTable<T extends object>({
                         setPage(1);
                       }}
                       placeholder="Value…"
-                      className="flex-1 h-8 rounded-lg border border-[rgba(165,195,205,0.18)] bg-[#09141c] px-2.5 text-xs text-[#e7f0f3]"
+                      className="terminal-input flex-1 h-7 px-2 text-[12px]"
                     />
                   </div>
                 )}
@@ -407,23 +402,22 @@ export function DataTable<T extends object>({
                       setPage(1);
                     }}
                     placeholder={`Contains in ${filterColMeta?.label || filterCol}…`}
-                    className="w-full h-8 rounded-lg border border-[rgba(165,195,205,0.18)] bg-[#09141c] px-2.5 text-xs text-[#e7f0f3]"
+                    className="terminal-input w-full h-7 px-2 text-[12px]"
                   />
                 )}
                 {hasActiveFilter && (
                   <button
                     type="button"
                     onClick={clearAllFilters}
-                    className="w-full h-7 rounded-lg bg-[#162b38] text-xs font-medium text-[#b8cbd3] hover:text-white cursor-pointer"
+                    className="terminal-btn w-full h-7 text-[12px] cursor-pointer"
                   >
-                    Clear search & filters
+                    Clear filters
                   </button>
                 )}
               </div>
             )}
           </div>
 
-          {/* Column Chooser Popover */}
           <div className="relative">
             <button
               type="button"
@@ -431,19 +425,19 @@ export function DataTable<T extends object>({
                 setShowColPicker((v) => !v);
                 setShowFilterPicker(false);
               }}
-              className="h-8 inline-flex items-center gap-1.5 rounded-lg border border-[rgba(165,195,205,0.16)] bg-[#10202a] px-2.5 text-xs font-medium text-[#b8cbd3] hover:text-white transition cursor-pointer"
+              className="terminal-btn h-7 inline-flex items-center gap-1 px-2 text-[12px] cursor-pointer"
             >
               <Columns3 className="w-3.5 h-3.5" />
               Columns
             </button>
             {showColPicker && (
-              <div className="absolute right-0 top-10 z-30 w-56 max-h-72 overflow-y-auto rounded-xl border border-[rgba(165,195,205,0.2)] bg-[#0f1f29] p-2.5 shadow-2xl space-y-1">
-                <div className="flex items-center justify-between px-1 pb-1.5 border-b border-[rgba(165,195,205,0.1)]">
-                  <span className="text-xs font-semibold text-[#e7f0f3]">Visible columns</span>
+              <div className="terminal-panel absolute right-0 top-9 z-30 w-52 max-h-72 overflow-y-auto p-2 space-y-1 bg-[var(--bg)]">
+                <div className="flex items-center justify-between px-1 pb-1.5 border-b border-[var(--border)]">
+                  <span className="text-[12px] font-semibold">Visible columns</span>
                   <button
                     type="button"
                     onClick={() => setHiddenCols(new Set())}
-                    className="text-[11px] text-[#48d5ad] hover:underline cursor-pointer"
+                    className="terminal-link text-[11px] cursor-pointer"
                   >
                     Reset
                   </button>
@@ -453,7 +447,7 @@ export function DataTable<T extends object>({
                   return (
                     <label
                       key={col.key}
-                      className="flex items-center gap-2 px-1.5 py-1 rounded-md hover:bg-white/5 text-xs text-[#c7d7de] cursor-pointer"
+                      className="flex items-center gap-2 px-1 py-1 rounded-[4px] hover:bg-[var(--hover)] text-[12px] cursor-pointer"
                     >
                       <input
                         type="checkbox"
@@ -466,7 +460,7 @@ export function DataTable<T extends object>({
                             return next;
                           });
                         }}
-                        className="accent-[#48d5ad]"
+                        className="accent-[var(--ink)]"
                       />
                       <span className="truncate">{col.label}</span>
                     </label>
@@ -486,7 +480,7 @@ export function DataTable<T extends object>({
                 filename
               )
             }
-            className="h-8 inline-flex items-center gap-1.5 rounded-lg border border-[rgba(165,195,205,0.16)] bg-[#10202a] px-2.5 text-xs font-medium text-[#b8cbd3] hover:text-white hover:border-[#48d5ad]/40 disabled:opacity-40 transition cursor-pointer"
+            className="terminal-btn h-7 inline-flex items-center gap-1 px-2 text-[12px] cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />
             CSV
@@ -495,30 +489,33 @@ export function DataTable<T extends object>({
       </div>
 
       {pagedRows.length === 0 ? (
-        <div className="py-10 text-center text-sm text-[#8ca3ae]">{emptyMessage}</div>
+        <div className="py-8 text-center text-[13px] text-muted">{emptyMessage}</div>
       ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse text-xs">
+        <div className="overflow-auto max-h-[68vh]">
+          <table className="terminal-table">
             <thead>
-              <tr className="border-b border-[rgba(165,195,205,0.12)] bg-[#09141c]/70 text-[#8ca3ae]">
-                {resolvedCompareKind && <th className="py-2.5 pl-3 pr-1 w-9 font-medium">Cmp</th>}
-                {visibleColumns.map((col) => {
+              <tr>
+                {resolvedCompareKind && (
+                  <th className="w-9 text-center">Cmp</th>
+                )}
+                {visibleColumns.map((col, colIdx) => {
                   const activeSort = sortKey === col.key;
+                  const isSticky = colIdx === 0;
                   return (
                     <th
                       key={col.key}
                       onClick={() => toggleSort(col.key)}
-                      className={`py-2.5 px-3 font-medium whitespace-nowrap select-none cursor-pointer hover:text-white transition ${
+                      className={`select-none cursor-pointer hover:text-[var(--ink)] ${
                         col.align === 'right' ? 'text-right' : 'text-left'
-                      }`}
+                      } ${isSticky ? 'sticky-col border-r border-[var(--border)]' : ''}`}
                     >
-                      <span className="inline-flex items-center gap-1">
+                      <span className={`inline-flex items-center gap-1 ${col.align === 'right' ? 'justify-end' : ''}`}>
                         {col.label}
                         {activeSort ? (
                           sortDir === 'asc' ? (
-                            <ArrowUp className="w-3 h-3 text-[#48d5ad]" />
+                            <ArrowUp className="w-3 h-3 text-[var(--ink)]" />
                           ) : (
-                            <ArrowDown className="w-3 h-3 text-[#48d5ad]" />
+                            <ArrowDown className="w-3 h-3 text-[var(--ink)]" />
                           )
                         ) : (
                           <ArrowUpDown className="w-3 h-3 opacity-30" />
@@ -529,7 +526,7 @@ export function DataTable<T extends object>({
                 })}
               </tr>
             </thead>
-            <tbody className="divide-y divide-[rgba(165,195,205,0.07)]">
+            <tbody>
               {pagedRows.map((row, idx) => {
                 const compareVal =
                   resolvedCompareKind && row[resolvedCompareKey] != null
@@ -540,46 +537,36 @@ export function DataTable<T extends object>({
                     ? hasInCompare(resolvedCompareKind, compareVal)
                     : false;
                 return (
-                  <tr
-                    key={`${compareVal || idx}-${startIdx + idx}`}
-                    className="hover:bg-[#132633]/65 transition-colors"
-                  >
+                  <tr key={`${compareVal || idx}-${startIdx + idx}`} data-selected={inCompare ? 'true' : undefined}>
                     {resolvedCompareKind && (
-                      <td className="py-2 pl-3 pr-1">
+                      <td className="text-center">
                         {compareVal ? (
                           <button
                             type="button"
                             onClick={() => toggleCompare(resolvedCompareKind, compareVal)}
+                            aria-label={inCompare ? `Remove ${compareVal} from Compare` : `Add ${compareVal} to Compare`}
                             title={inCompare ? 'Remove from Compare' : 'Add to Compare'}
-                            className={`w-6 h-6 inline-flex items-center justify-center rounded-md border transition cursor-pointer ${
-                              inCompare
-                                ? 'border-[#48d5ad]/60 bg-[#48d5ad]/20 text-[#58dfb7]'
-                                : 'border-[rgba(165,195,205,0.16)] bg-[#0e1c25] text-[#8ca3ae] hover:text-white hover:border-[#48d5ad]/40'
+                            className={`w-6 h-6 inline-flex items-center justify-center cursor-pointer ${
+                              inCompare ? 'terminal-btn-primary' : 'terminal-btn'
                             }`}
                           >
-                            {inCompare ? <Check className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
+                            {inCompare ? <Check className="w-3 h-3" /> : <Plus className="w-3 h-3" />}
                           </button>
                         ) : null}
                       </td>
                     )}
-                    {visibleColumns.map((col) => {
+                    {visibleColumns.map((col, colIdx) => {
                       const raw = row[col.key];
                       const formatted = formatCell(raw, col);
                       const isPct = col.format === 'percent';
-                      const colorCls = isPct
-                        ? pctColorClass(raw)
-                        : col.align === 'right'
-                          ? 'text-[#dce8ed]'
-                          : 'text-[#c7d7de]';
+                      const isSticky = colIdx === 0;
+                      const stickyCls = isSticky ? 'sticky-col border-r border-[var(--border)]' : '';
 
                       if (col.linkType === 'stock' && raw) {
                         const sym = String(raw);
                         return (
-                          <td key={col.key} className="py-2 px-3 whitespace-nowrap font-semibold">
-                            <Link
-                              to={`/stocks/${encodeURIComponent(sym)}`}
-                              className="text-[#58dfb7] hover:text-[#8df2d3] hover:underline"
-                            >
+                          <td key={col.key} className={`font-semibold ${stickyCls}`}>
+                            <Link to={`/stocks/${encodeURIComponent(sym)}`} className="terminal-link">
                               {sym}
                             </Link>
                           </td>
@@ -588,10 +575,10 @@ export function DataTable<T extends object>({
                       if (col.linkType === 'sector' && raw) {
                         const sec = String(raw);
                         return (
-                          <td key={col.key} className="py-2 px-3 whitespace-nowrap max-w-[220px] truncate">
+                          <td key={col.key} className={`max-w-[220px] truncate ${stickyCls}`}>
                             <Link
                               to={`/sectors/${encodeURIComponent(sec)}`}
-                              className="text-[#9eb8ff] hover:text-[#c7d6ff] hover:underline"
+                              className="terminal-link"
                               title={sec}
                             >
                               {sec}
@@ -602,9 +589,9 @@ export function DataTable<T extends object>({
                       return (
                         <td
                           key={col.key}
-                          className={`py-2 px-3 whitespace-nowrap ${
-                            col.align === 'right' ? 'text-right font-mono-num' : 'max-w-[260px] truncate'
-                          } ${colorCls}`}
+                          className={`${col.align === 'right' ? 'text-right tabular-nums' : 'max-w-[260px] truncate'} ${
+                            isPct ? pctColorClass(raw) : ''
+                          } ${stickyCls}`}
                           title={col.format === 'pkr_compact' && raw != null ? fmtNumber(raw, 0) : formatted}
                         >
                           {formatted}
@@ -620,16 +607,16 @@ export function DataTable<T extends object>({
       )}
 
       {filtered.length > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 border-t border-[rgba(165,195,205,0.1)] text-xs text-[#8ca3ae]">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-t border-[var(--border)] text-[12px] text-muted">
           <div className="flex items-center gap-2">
-            <span>Rows per page</span>
+            <span>Rows</span>
             <select
               value={pageSize}
               onChange={(e) => {
                 setPageSize(Number(e.target.value));
                 setPage(1);
               }}
-              className="h-7 rounded-md border border-[rgba(165,195,205,0.16)] bg-[#09141c] px-2 text-xs text-[#e7f0f3]"
+              className="terminal-input h-7 px-1.5 text-[12px]"
             >
               {[10, 25, 50, 100].map((size) => (
                 <option key={size} value={size}>
@@ -643,18 +630,18 @@ export function DataTable<T extends object>({
               type="button"
               disabled={safePage <= 1}
               onClick={() => setPage((p) => Math.max(1, p - 1))}
-              className="h-7 px-2.5 rounded-md border border-[rgba(165,195,205,0.16)] bg-[#0f1f29] text-[#c7d7de] hover:text-white disabled:opacity-40 cursor-pointer"
+              className="terminal-btn h-7 px-2 text-[12px] cursor-pointer"
             >
               Prev
             </button>
-            <span className="px-2 font-mono-num">
-              Page {safePage} / {pageCount}
+            <span className="px-2 tabular-nums text-[var(--ink)]">
+              {safePage} / {pageCount}
             </span>
             <button
               type="button"
               disabled={safePage >= pageCount}
               onClick={() => setPage((p) => Math.min(pageCount, p + 1))}
-              className="h-7 px-2.5 rounded-md border border-[rgba(165,195,205,0.16)] bg-[#0f1f29] text-[#c7d7de] hover:text-white disabled:opacity-40 cursor-pointer"
+              className="terminal-btn h-7 px-2 text-[12px] cursor-pointer"
             >
               Next
             </button>

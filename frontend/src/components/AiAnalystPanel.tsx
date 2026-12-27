@@ -2,16 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import {
-  AlertTriangle,
-  Bot,
-  ChevronDown,
-  ChevronUp,
-  KeyRound,
-  RotateCcw,
-  Send,
-  Sparkles,
-} from 'lucide-react';
+import { AlertTriangle, ChevronDown, ChevronUp, RotateCcw, Send } from 'lucide-react';
 import { api } from '../api';
 import { useAppState } from '../state/AppStateContext';
 import type { AiChatMessage, AiScope } from '../types';
@@ -31,56 +22,23 @@ interface ChatTurn extends AiChatMessage {
 
 const PROMPT_PRESETS: Record<AiScope, Array<{ label: string; prompt: string }>> = {
   stock: [
-    {
-      label: 'Trend & momentum',
-      prompt: 'Summarize the price trend, technical momentum, and key risk caveats for this stock.',
-    },
-    {
-      label: 'MA & RSI alignment',
-      prompt: 'Evaluate SMA 20/50/200 alignment, Bollinger Bands, RSI-14, and MACD signals.',
-    },
-    {
-      label: 'Peer comparison',
-      prompt: 'How does this stock compare against its top sector peers on return, P/E, and dividend yield?',
-    },
-    {
-      label: 'Volatility & drawdown',
-      prompt: 'Assess realized volatility, max drawdown, 52-week position, and any flagged anomaly bars.',
-    },
+    { label: 'Trend & momentum', prompt: 'Summarize the price trend, technical momentum, and key risk caveats for this stock.' },
+    { label: 'MA & RSI alignment', prompt: 'Evaluate SMA 20/50/200 alignment, Bollinger Bands, RSI-14, and MACD signals.' },
+    { label: 'Peer comparison', prompt: 'How does this stock compare against its top sector peers on return, P/E, and dividend yield?' },
+    { label: 'Volatility & drawdown', prompt: 'Assess realized volatility, max drawdown, 52-week position, and any flagged anomaly bars.' },
   ],
   sector: [
-    {
-      label: 'Sector rotation & breadth',
-      prompt: 'Summarize sector momentum, SMA-50/200 breadth, and top leaders vs laggards.',
-    },
-    {
-      label: 'Valuation dispersion',
-      prompt: 'Compare return dispersion, P/E multiples, and dividend yields across constituents.',
-    },
-    {
-      label: 'Risk & concentration',
-      prompt: 'Highlight market-cap concentration and notable outliers in this sector view.',
-    },
+    { label: 'Sector rotation & breadth', prompt: 'Summarize sector momentum, SMA-50/200 breadth, and top leaders vs laggards.' },
+    { label: 'Valuation dispersion', prompt: 'Compare return dispersion, P/E multiples, and dividend yields across constituents.' },
+    { label: 'Risk & concentration', prompt: 'Highlight market-cap concentration and notable outliers in this sector view.' },
   ],
   compare: [
-    {
-      label: 'Rank risk & return',
-      prompt: 'Rank the compared entities by return, annualized volatility, and maximum drawdown.',
-    },
-    {
-      label: 'Spot divergences',
-      prompt: 'Highlight relative strength divergences and key trade-offs across the compared names.',
-    },
+    { label: 'Rank risk & return', prompt: 'Rank the compared entities by return, annualized volatility, and maximum drawdown.' },
+    { label: 'Spot divergences', prompt: 'Highlight relative strength divergences and key trade-offs across the compared names.' },
   ],
   market: [
-    {
-      label: 'Market breadth & leadership',
-      prompt: 'Summarize overall PSX breadth, cap-weighted vs equal-weighted divergence, and sector leadership.',
-    },
-    {
-      label: 'Gainers vs decliners',
-      prompt: 'Analyze today/period sector rotation and standout gainers vs decliners.',
-    },
+    { label: 'Market breadth & leadership', prompt: 'Summarize overall PSX breadth, cap-weighted vs equal-weighted divergence, and sector leadership.' },
+    { label: 'Gainers vs decliners', prompt: 'Analyze today/period sector rotation and standout gainers vs decliners.' },
   ],
 };
 
@@ -181,49 +139,39 @@ export function AiAnalystPanel({
     const trimmed = text.trim();
     if (!trimmed || analyzeMutation.isPending) return;
     if (statusQuery.data && !statusQuery.data.configured) return;
-
-    const userTurn: ChatTurn = { role: 'user', content: trimmed };
-    const nextConversation = [...messages, userTurn];
+    const nextConversation = [...messages, { role: 'user' as const, content: trimmed }];
     setMessages(nextConversation);
     setInput('');
     analyzeMutation.mutate(nextConversation);
   };
 
-  const scopeBadge = formatScopeLabel(scope, range, symbol, sector, entities);
+  const scopeLabel = formatScopeLabel(scope, range, symbol, sector, entities);
   const presets = PROMPT_PRESETS[scope];
   const isConfigured = statusQuery.data?.configured ?? true;
   const models = statusQuery.data?.models ?? [];
 
   return (
-    <div className={`flex flex-col ${compact ? 'h-full' : 'space-y-4'}`}>
-      {/* Top Status & Controls Bar */}
-      <div
-        className={`flex flex-wrap items-center justify-between gap-2 ${
-          compact ? 'pb-3 border-b border-[rgba(165,195,205,0.12)]' : ''
-        }`}
-      >
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="inline-flex items-center gap-1.5 rounded-md border border-[#48d5ad]/35 bg-[#48d5ad]/12 px-2 py-0.5 text-[11px] font-medium text-[#66e5c0]">
-            <Sparkles className="w-3 h-3" />
-            {scopeBadge}
-          </span>
+    <div className={`flex flex-col ${compact ? 'h-full' : 'space-y-3'}`}>
+      <div className={`flex flex-wrap items-center justify-between gap-2 ${compact ? 'pb-2 border-b border-[var(--border)]' : ''}`}>
+        <div className="flex flex-wrap items-center gap-2 text-[12px] text-muted">
+          <span className="font-medium text-[var(--ink)]">{scopeLabel}</span>
           {statusQuery.data && (
-            <span className="inline-flex items-center gap-1 rounded-md border border-[rgba(165,195,205,0.14)] bg-[#09141c] px-2 py-0.5 text-[11px] text-[#8ca3ae]">
-              <KeyRound className="w-3 h-3 text-[#48d5ad]" />
+            <span>
+              ·{' '}
               {statusQuery.data.configured
-                ? `${statusQuery.data.key_count} Groq key${statusQuery.data.key_count === 1 ? '' : 's'} rotating`
+                ? `${statusQuery.data.key_count} key${statusQuery.data.key_count === 1 ? '' : 's'} configured`
                 : 'No Groq key'}
             </span>
           )}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
           {models.length > 0 && (
             <select
               value={selectedModel || models[0]}
               onChange={(e) => setSelectedModel(e.target.value)}
-              title="Select Groq model"
-              className="h-7 rounded-md border border-[rgba(165,195,205,0.18)] bg-[#09141c] px-2 text-[11px] text-[#dce8ed] focus:outline-none focus:border-[#48d5ad]/50"
+              title="Select model"
+              className="terminal-input h-7 px-2 text-[12px]"
             >
               {models.map((modelId) => (
                 <option key={modelId} value={modelId}>
@@ -239,54 +187,34 @@ export function AiAnalystPanel({
                 setMessages([]);
                 analyzeMutation.reset();
               }}
-              title="Reset conversation"
-              className="h-7 inline-flex items-center gap-1 rounded-md border border-[rgba(165,195,205,0.18)] bg-[#09141c] px-2 text-[11px] text-[#9cb1bb] hover:text-white cursor-pointer"
+              className="terminal-btn h-7 inline-flex items-center gap-1 px-2 text-[12px] cursor-pointer"
             >
               <RotateCcw className="w-3 h-3" />
-              New chat
+              Reset
             </button>
           )}
         </div>
       </div>
 
-      {/* Unconfigured warning */}
       {statusQuery.data && !isConfigured && (
-        <div className="rounded-xl border border-amber-400/35 bg-amber-500/10 p-4 text-xs text-amber-100 space-y-1.5 my-3">
-          <div className="flex items-center gap-2 font-semibold text-amber-200">
-            <AlertTriangle className="w-4 h-4" />
-            Groq API key not detected
+        <div className="terminal-panel p-3 text-[13px] flex items-start gap-2 my-2">
+          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-[var(--ink)]" />
+          <div>
+            <div className="font-semibold">Groq API key not configured</div>
+            <p className="text-muted text-[12px] mt-0.5">
+              Set <code className="tabular-nums">GROQ_KEY_1</code> in <code>.env</code> and restart the backend.
+            </p>
           </div>
-          <p className="text-amber-100/85 leading-relaxed">
-            Add <code className="px-1 py-0.5 rounded bg-black/30 font-mono-num">GROQ_KEY_1=...</code> (and optional{' '}
-            <code className="px-1 py-0.5 rounded bg-black/30 font-mono-num">GROQ_KEY_2</code>,{' '}
-            <code className="px-1 py-0.5 rounded bg-black/30 font-mono-num">GROQ_KEY_3</code>) to your{' '}
-            <code className="px-1 py-0.5 rounded bg-black/30 font-mono-num">.env</code> file in the project root, then
-            restart the backend server.
-          </p>
         </div>
       )}
 
-      {/* Conversation History / Empty State */}
-      <div
-        className={`flex-1 overflow-y-auto space-y-3 ${
-          compact ? 'py-3 min-h-[240px]' : 'max-h-[460px] min-h-[160px] pr-1'
-        }`}
-      >
+      <div className={`flex-1 overflow-y-auto space-y-2.5 ${compact ? 'py-2 min-h-[220px]' : 'max-h-[420px] min-h-[140px]'}`}>
         {messages.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-[rgba(165,195,205,0.18)] bg-[#09141c]/70 p-4 space-y-3">
-            <div className="flex items-start gap-2.5">
-              <div className="w-7 h-7 rounded-lg bg-[#48d5ad]/15 border border-[#48d5ad]/30 flex items-center justify-center text-[#58dfb7] shrink-0">
-                <Bot className="w-4 h-4" />
-              </div>
-              <div className="text-xs text-[#9cb1bb] leading-relaxed">
-                <span className="text-[#eef5f7] font-medium block mb-0.5">
-                  On-demand quantitative analysis
-                </span>
-                Runs only when you send a prompt. Automatically grounds replies in your local PSX snapshot, OHLCV
-                technicals, sector breadth, and peer metrics for <strong className="text-[#dce8ed]">{scopeBadge}</strong>.
-              </div>
-            </div>
-
+          <div className="py-2 space-y-2.5">
+            <p className="text-[13px] text-muted">
+              Runs only when you send a prompt. Sends compact snapshot metrics and technicals for{' '}
+              <span className="text-[var(--ink)] font-medium">{scopeLabel}</span>.
+            </p>
             <div className="flex flex-wrap gap-1.5">
               {presets.map((preset) => (
                 <button
@@ -294,7 +222,7 @@ export function AiAnalystPanel({
                   type="button"
                   disabled={!isConfigured || analyzeMutation.isPending}
                   onClick={() => sendMessage(preset.prompt)}
-                  className="rounded-lg border border-[rgba(165,195,205,0.18)] bg-[#0f1f29] px-2.5 py-1.5 text-[11px] text-[#c7d7de] hover:text-white hover:border-[#48d5ad]/45 hover:bg-[#142936] disabled:opacity-45 transition cursor-pointer text-left"
+                  className="terminal-btn px-2.5 py-1 text-[12px] cursor-pointer"
                 >
                   {preset.label}
                 </button>
@@ -305,65 +233,37 @@ export function AiAnalystPanel({
           messages.map((msg, idx) => (
             <div
               key={idx}
-              className={`rounded-xl px-3.5 py-3 text-xs leading-relaxed ${
-                msg.role === 'user'
-                  ? 'ml-6 sm:ml-12 bg-[#142a38] border border-[#48d5ad]/25 text-[#eef5f7]'
-                  : 'bg-[#09141c] border border-[rgba(165,195,205,0.16)] text-[#dce8ed]'
+              className={`border-b border-[var(--border)] py-2.5 text-[13px] leading-relaxed ${
+                msg.role === 'user' ? 'bg-[var(--hover)] px-3 rounded-[4px]' : ''
               }`}
             >
-              <div className="flex items-center justify-between gap-2 mb-1.5 text-[10px] uppercase tracking-wider text-[#78909c]">
-                <span className="font-semibold text-[#8ca3ae]">
-                  {msg.role === 'user' ? 'You' : 'PSX AI Analyst'}
-                </span>
+              <div className="flex items-center justify-between gap-2 mb-1 text-[11px] uppercase tracking-wider text-muted">
+                <span className="font-semibold">{msg.role === 'user' ? 'You' : 'Analyst'}</span>
                 {msg.model && (
-                  <span className="font-mono-num text-[#78909c]">
+                  <span className="tabular-nums">
                     {msg.model}
                     {msg.totalTokens ? ` · ${msg.totalTokens} tok` : ''}
                   </span>
                 )}
               </div>
-
               {msg.role === 'user' ? (
                 <p className="whitespace-pre-wrap">{msg.content}</p>
               ) : (
-                <div className="ai-markdown space-y-2">
+                <div className="space-y-2">
                   <ReactMarkdown
                     remarkPlugins={[remarkGfm]}
                     components={{
-                      h1: ({ children }) => (
-                        <h3 className="text-sm font-semibold text-[#eef5f7] mt-2 first:mt-0">{children}</h3>
-                      ),
-                      h2: ({ children }) => (
-                        <h4 className="text-xs font-semibold text-[#66e5c0] mt-2.5 first:mt-0">{children}</h4>
-                      ),
-                      h3: ({ children }) => (
-                        <h5 className="text-xs font-semibold text-[#eef5f7] mt-2 first:mt-0">{children}</h5>
-                      ),
-                      p: ({ children }) => <p className="text-xs leading-relaxed text-[#dce8ed]">{children}</p>,
-                      ul: ({ children }) => <ul className="list-disc pl-4 space-y-1 text-[#dce8ed]">{children}</ul>,
-                      ol: ({ children }) => <ol className="list-decimal pl-4 space-y-1 text-[#dce8ed]">{children}</ol>,
-                      li: ({ children }) => <li className="leading-relaxed">{children}</li>,
-                      strong: ({ children }) => <strong className="font-semibold text-[#eef5f7]">{children}</strong>,
-                      code: ({ children }) => (
-                        <code className="rounded bg-[#132531] px-1 py-0.5 text-[11px] font-mono-num text-[#7de5c7]">
-                          {children}
-                        </code>
-                      ),
+                      h1: ({ children }) => <h3 className="text-[14px] font-semibold mt-2 first:mt-0">{children}</h3>,
+                      h2: ({ children }) => <h4 className="text-[13px] font-semibold mt-2 first:mt-0">{children}</h4>,
+                      h3: ({ children }) => <h5 className="text-[13px] font-semibold mt-1.5 first:mt-0">{children}</h5>,
+                      p: ({ children }) => <p className="text-[13px] leading-relaxed">{children}</p>,
+                      ul: ({ children }) => <ul className="list-disc pl-4 space-y-1">{children}</ul>,
+                      ol: ({ children }) => <ol className="list-decimal pl-4 space-y-1">{children}</ol>,
+                      code: ({ children }) => <code className="px-1 border border-[var(--border)] rounded-[3px] text-[12px] tabular-nums">{children}</code>,
                       table: ({ children }) => (
-                        <div className="overflow-x-auto my-2 rounded-lg border border-[rgba(165,195,205,0.16)]">
-                          <table className="w-full text-[11px] text-left border-collapse">{children}</table>
+                        <div className="overflow-x-auto my-2 border border-[var(--border)] rounded-[4px]">
+                          <table className="terminal-table">{children}</table>
                         </div>
-                      ),
-                      thead: ({ children }) => (
-                        <thead className="bg-[#0e1f2a] text-[#9cb1bb] border-b border-[rgba(165,195,205,0.14)]">
-                          {children}
-                        </thead>
-                      ),
-                      th: ({ children }) => <th className="px-2.5 py-1.5 font-semibold">{children}</th>,
-                      td: ({ children }) => (
-                        <td className="px-2.5 py-1.5 border-t border-[rgba(165,195,205,0.08)] font-mono-num">
-                          {children}
-                        </td>
                       ),
                     }}
                   >
@@ -376,62 +276,37 @@ export function AiAnalystPanel({
         )}
 
         {analyzeMutation.isPending && (
-          <div className="rounded-xl border border-[rgba(165,195,205,0.14)] bg-[#09141c] px-3.5 py-3 text-xs text-[#8ca3ae] flex items-center gap-2">
-            <span className="w-2 h-2 rounded-full bg-[#48d5ad] animate-ping" />
-            Analyzing {scopeBadge} via Groq…
-          </div>
+          <div className="py-2 text-[12px] text-muted">Analyzing {scopeLabel}…</div>
         )}
 
         {analyzeMutation.isError && (
-          <div className="rounded-xl border border-rose-500/35 bg-rose-500/10 p-3 text-xs text-rose-200 flex items-start gap-2">
-            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-            <span>
-              {analyzeMutation.error instanceof Error ? analyzeMutation.error.message : 'AI analysis failed.'}
-            </span>
+          <div className="terminal-panel p-2.5 text-[12px] flex items-start gap-2">
+            <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-[var(--ink)]" />
+            <span>{analyzeMutation.error instanceof Error ? analyzeMutation.error.message : 'Analysis failed.'}</span>
           </div>
         )}
-
         <div ref={listEndRef} />
       </div>
 
-      {/* Collapsible Context Inspector */}
       {lastContextSummary && (
-        <div className="rounded-lg border border-[rgba(165,195,205,0.14)] bg-[#081219] text-[11px]">
+        <div className="border border-[var(--border)] rounded-[4px] text-[12px]">
           <button
             type="button"
             onClick={() => setShowContext((s) => !s)}
-            className="w-full flex items-center justify-between px-3 py-1.5 text-[#8ca3ae] hover:text-white cursor-pointer"
+            className="w-full flex items-center justify-between px-2.5 py-1.5 text-muted hover:text-[var(--ink)] cursor-pointer"
           >
-            <span>Grounded data sent ({lastContextLabel || scopeBadge})</span>
+            <span>Grounded data ({lastContextLabel || scopeLabel})</span>
             {showContext ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
           </button>
           {showContext && (
-            <pre className="max-h-48 overflow-auto border-t border-[rgba(165,195,205,0.1)] p-3 text-[10px] font-mono-num text-[#9cb1bb]">
+            <pre className="max-h-44 overflow-auto border-t border-[var(--border)] p-2.5 text-[11px] tabular-nums text-muted">
               {JSON.stringify(lastContextSummary, null, 2)}
             </pre>
           )}
         </div>
       )}
 
-      {/* Quick follow-up chips when chat already has messages */}
-      {messages.length > 0 && (
-        <div className="flex flex-wrap gap-1.5 pt-1">
-          {presets.slice(0, 3).map((preset) => (
-            <button
-              key={preset.label}
-              type="button"
-              disabled={!isConfigured || analyzeMutation.isPending}
-              onClick={() => sendMessage(preset.prompt)}
-              className="rounded-md border border-[rgba(165,195,205,0.14)] bg-[#09141c] px-2 py-1 text-[10px] text-[#9cb1bb] hover:text-white hover:border-[#48d5ad]/40 disabled:opacity-45 cursor-pointer"
-            >
-              {preset.label}
-            </button>
-          ))}
-        </div>
-      )}
-
-      {/* Input Composer */}
-      <div className={`space-y-1.5 ${compact ? 'pt-2 border-t border-[rgba(165,195,205,0.12)]' : ''}`}>
+      <div className={`space-y-1.5 ${compact ? 'pt-2 border-t border-[var(--border)]' : ''}`}>
         <div className="flex gap-2">
           <textarea
             rows={2}
@@ -445,26 +320,21 @@ export function AiAnalystPanel({
                 sendMessage(input);
               }
             }}
-            placeholder={
-              isConfigured
-                ? `Ask about ${scopeBadge}… (Enter to send, Shift+Enter for newline)`
-                : 'Configure GROQ_KEY_1 in .env to enable AI analysis'
-            }
-            className="flex-1 rounded-lg border border-[rgba(165,195,205,0.18)] bg-[#09141c] px-3 py-2 text-xs text-[#eef5f7] placeholder:text-[#637b86] focus:outline-none focus:border-[#48d5ad]/60 disabled:opacity-50 resize-none"
+            placeholder={isConfigured ? `Ask about ${scopeLabel}…` : 'Configure GROQ_KEY_1 in .env'}
+            className="terminal-input flex-1 px-2.5 py-1.5 text-[13px] resize-none"
           />
           <button
             type="button"
             disabled={!isConfigured || analyzeMutation.isPending || !input.trim()}
             onClick={() => sendMessage(input)}
-            className="h-auto min-w-[92px] inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#48d5ad] px-3.5 text-xs font-semibold text-[#061318] hover:bg-[#5ee2bc] disabled:opacity-45 transition cursor-pointer"
+            className="terminal-btn-primary min-w-[76px] inline-flex items-center justify-center gap-1.5 px-3 text-[13px] cursor-pointer"
           >
             <Send className="w-3.5 h-3.5" />
-            {analyzeMutation.isPending ? 'Thinking' : 'Ask'}
+            Ask
           </button>
         </div>
-        <div className="text-[10px] text-[#78909c] flex items-center justify-between gap-2">
+        <div className="text-[11px] text-muted flex items-center justify-between gap-2">
           <span>{disclaimer}</span>
-          <span>Only calls Groq when you send</span>
         </div>
       </div>
     </div>
