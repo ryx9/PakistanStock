@@ -1,5 +1,5 @@
 import type { ThemePalette } from '../state/ThemeContext';
-import { hexAlpha } from './themeChart';
+import { blendHex } from './themeChart';
 import { fmtNumber, fmtPercent } from './format';
 
 export const MAP_SIZE_OPTIONS = [
@@ -48,36 +48,42 @@ export function colorForMapValue(
   palette?: ThemePalette
 ): string {
   const ink = palette?.ink || '#E6E6E2';
+  const bg = palette?.bg || '#141514';
   const gain = palette?.gain || '#4CBB85';
   const loss = palette?.loss || '#E8746A';
 
-  if (!isMatched) return hexAlpha(ink, 0.04);
-  if (val === null || val === undefined || !Number.isFinite(val)) return hexAlpha(ink, 0.08);
+  if (!isMatched) return blendHex(ink, bg, 0.04);
+  if (val === null || val === undefined || !Number.isFinite(val)) return blendHex(ink, bg, 0.08);
+
+  const isDark = palette?.isDark ?? true;
+  const hi = isDark ? 0.56 : 0.62;
+  const mid = isDark ? 0.34 : 0.36;
+  const lo = isDark ? 0.18 : 0.16;
 
   if (isPercentileMapColor(colorBy)) {
-    if (val >= 80) return hexAlpha(gain, 0.72);
-    if (val >= 60) return hexAlpha(gain, 0.44);
-    if (val >= 40) return hexAlpha(ink, 0.14);
-    if (val >= 20) return hexAlpha(loss, 0.44);
-    return hexAlpha(loss, 0.72);
+    if (val >= 80) return blendHex(gain, bg, hi);
+    if (val >= 60) return blendHex(gain, bg, mid);
+    if (val >= 40) return blendHex(ink, bg, 0.12);
+    if (val >= 20) return blendHex(loss, bg, mid);
+    return blendHex(loss, bg, hi);
   }
 
   if (isDivergingMapColor(colorBy)) {
     const ratio = Math.max(-1, Math.min(1, val / Math.max(1, threshold)));
-    if (ratio > 0.5) return hexAlpha(gain, 0.72);
-    if (ratio > 0.15) return hexAlpha(gain, 0.44);
-    if (ratio > 0) return hexAlpha(gain, 0.22);
-    if (ratio < -0.5) return hexAlpha(loss, 0.72);
-    if (ratio < -0.15) return hexAlpha(loss, 0.44);
-    if (ratio < 0) return hexAlpha(loss, 0.22);
-    return hexAlpha(ink, 0.12);
+    if (ratio > 0.5) return blendHex(gain, bg, hi);
+    if (ratio > 0.15) return blendHex(gain, bg, mid);
+    if (ratio > 0) return blendHex(gain, bg, lo);
+    if (ratio < -0.5) return blendHex(loss, bg, hi);
+    if (ratio < -0.15) return blendHex(loss, bg, mid);
+    if (ratio < 0) return blendHex(loss, bg, lo);
+    return blendHex(ink, bg, 0.1);
   }
 
   // Non-return metrics: shades of text color
-  if (val > 70) return hexAlpha(ink, 0.42);
-  if (val > 40) return hexAlpha(ink, 0.28);
-  if (val > 15) return hexAlpha(ink, 0.18);
-  return hexAlpha(ink, 0.09);
+  if (val > 70) return blendHex(ink, bg, 0.42);
+  if (val > 40) return blendHex(ink, bg, 0.28);
+  if (val > 15) return blendHex(ink, bg, 0.18);
+  return blendHex(ink, bg, 0.09);
 }
 
 /** High-contrast label color for a given map cell value/theme. */

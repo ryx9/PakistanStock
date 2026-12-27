@@ -210,6 +210,8 @@ export function MarketMapPage() {
         (n.sector_name || '').toLowerCase().includes(q) ||
         String(n.name || '').toLowerCase().includes(q);
       const isSelected = selectedStockSymbol === n.symbol;
+      const cellColor = colorForMapValue(n.map_color, colorBy, deferredThreshold, matched, palette);
+      const cellLabel = mapLabelColor(n.map_color, colorBy, deferredThreshold, palette);
       return {
         name: n.symbol,
         companyName: n.name || '',
@@ -223,13 +225,17 @@ export function MarketMapPage() {
         entityKind: 'stock' as const,
         cursor: 'pointer',
         itemStyle: {
-          color: colorForMapValue(n.map_color, colorBy, deferredThreshold, matched, palette),
+          color: cellColor,
           opacity: matched ? 1 : 0.3,
           borderColor: isSelected ? palette.ink : palette.bg,
           borderWidth: isSelected ? 2.5 : 1,
         },
         label: {
-          color: mapLabelColor(n.map_color, colorBy, deferredThreshold, palette),
+          color: cellLabel,
+        },
+        emphasis: {
+          itemStyle: { color: cellColor, borderColor: palette.ink, borderWidth: 2, opacity: 1 },
+          label: { color: cellLabel, opacity: 1 },
         },
       };
     };
@@ -238,28 +244,36 @@ export function MarketMapPage() {
 
     let treeData: unknown[] = [];
     if (isSectorRoot) {
-      treeData = sectorSummaries.map((s) => ({
-        name: s.sector,
-        value: [s.totalSize, s.weightedColor],
-        entityKind: 'sector' as const,
-        stockCount: s.items.length,
-        totalCap: s.totalCap,
-        weightedReturn: s.weightedReturn,
-        upCount: s.upCount,
-        downCount: s.downCount,
-        topSymbols: s.topSymbols,
-        matchedStocks: s.matchedStocks,
-        cursor: 'pointer',
-        itemStyle: {
-          color: colorForMapValue(s.weightedColor, colorBy, deferredThreshold, s.sectorMatched, palette),
-          opacity: s.sectorMatched ? 1 : 0.28,
-          borderColor: q && s.matchedStocks.length > 0 ? palette.ink : palette.bg,
-          borderWidth: q && s.matchedStocks.length > 0 ? 2 : 1.5,
-        },
-        label: {
-          color: mapLabelColor(s.weightedColor, colorBy, deferredThreshold, palette),
-        },
-      }));
+      treeData = sectorSummaries.map((s) => {
+        const cellColor = colorForMapValue(s.weightedColor, colorBy, deferredThreshold, s.sectorMatched, palette);
+        const cellLabel = mapLabelColor(s.weightedColor, colorBy, deferredThreshold, palette);
+        return {
+          name: s.sector,
+          value: [s.totalSize, s.weightedColor],
+          entityKind: 'sector' as const,
+          stockCount: s.items.length,
+          totalCap: s.totalCap,
+          weightedReturn: s.weightedReturn,
+          upCount: s.upCount,
+          downCount: s.downCount,
+          topSymbols: s.topSymbols,
+          matchedStocks: s.matchedStocks,
+          cursor: 'pointer',
+          itemStyle: {
+            color: cellColor,
+            opacity: s.sectorMatched ? 1 : 0.28,
+            borderColor: q && s.matchedStocks.length > 0 ? palette.ink : palette.bg,
+            borderWidth: q && s.matchedStocks.length > 0 ? 2 : 1.5,
+          },
+          label: {
+            color: cellLabel,
+          },
+          emphasis: {
+            itemStyle: { color: cellColor, borderColor: palette.ink, borderWidth: 2, opacity: 1 },
+            label: { color: cellLabel, opacity: 1 },
+          },
+        };
+      });
     } else if (grouping === 'Sector drill-down' && activeSector) {
       treeData = nodes.filter((n) => (n.sector_name || 'Unclassified') === activeSector).map(makeLeaf);
     } else if (grouping === 'Expanded (Sector → stock)') {
@@ -354,7 +368,13 @@ export function MarketMapPage() {
             gapWidth: 1,
           },
           emphasis: {
+            focus: 'none',
             itemStyle: { borderColor: palette.ink, borderWidth: 2 },
+            label: { opacity: 1 },
+          },
+          blur: {
+            itemStyle: { opacity: 1 },
+            label: { opacity: 1 },
           },
           data: treeData,
         },

@@ -189,7 +189,6 @@
   border-bottom: 1px solid var(--border);
   padding: 7px 12px;
   white-space: nowrap;
-  color: var(--ink);
 }
 .terminal-table tbody tr:hover td {
   background-color: var(--hover);

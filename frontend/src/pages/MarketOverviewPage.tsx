@@ -463,28 +463,38 @@ export function MarketOverviewPage() {
     const isSectorRoot = !activePreviewSector;
     const threshold = 10;
     const treeData = isSectorRoot
-      ? previewSectorSummaries.map((s) => ({
-          name: s.sector,
-          value: [s.totalSize, s.weightedColor],
-          entityKind: 'sector' as const,
-          stockCount: s.items.length,
-          totalCap: s.totalCap,
-          weightedReturn: s.weightedReturn,
-          upCount: s.upCount,
-          downCount: s.downCount,
-          topSymbols: s.topSymbols,
-          cursor: 'pointer',
-          itemStyle: {
-            color: colorForMapValue(s.weightedColor, previewColorBy, threshold, true, palette),
-            borderColor: palette.bg,
-            borderWidth: 1.5,
-          },
-          label: {
-            color: mapLabelColor(s.weightedColor, previewColorBy, threshold, palette),
-          },
-        }))
+      ? previewSectorSummaries.map((s) => {
+          const cellColor = colorForMapValue(s.weightedColor, previewColorBy, threshold, true, palette);
+          const cellLabel = mapLabelColor(s.weightedColor, previewColorBy, threshold, palette);
+          return {
+            name: s.sector,
+            value: [s.totalSize, s.weightedColor],
+            entityKind: 'sector' as const,
+            stockCount: s.items.length,
+            totalCap: s.totalCap,
+            weightedReturn: s.weightedReturn,
+            upCount: s.upCount,
+            downCount: s.downCount,
+            topSymbols: s.topSymbols,
+            cursor: 'pointer',
+            itemStyle: {
+              color: cellColor,
+              borderColor: palette.bg,
+              borderWidth: 1.5,
+            },
+            label: {
+              color: cellLabel,
+            },
+            emphasis: {
+              itemStyle: { color: cellColor, borderColor: palette.ink, borderWidth: 2, opacity: 1 },
+              label: { color: cellLabel, opacity: 1 },
+            },
+          };
+        })
       : (activePreviewSummary?.items || []).map((c) => {
           const isSelected = selectedPreviewSymbol === c.symbol;
+          const cellColor = colorForMapValue(c.map_color, previewColorBy, threshold, true, palette);
+          const cellLabel = mapLabelColor(c.map_color, previewColorBy, threshold, palette);
           return {
             name: c.symbol,
             companyName: c.name || '',
@@ -496,12 +506,16 @@ export function MarketOverviewPage() {
             entityKind: 'stock' as const,
             cursor: 'pointer',
             itemStyle: {
-              color: colorForMapValue(c.map_color, previewColorBy, threshold, true, palette),
+              color: cellColor,
               borderColor: isSelected ? palette.ink : palette.bg,
               borderWidth: isSelected ? 2.5 : 1,
             },
             label: {
-              color: mapLabelColor(c.map_color, previewColorBy, threshold, palette),
+              color: cellLabel,
+            },
+            emphasis: {
+              itemStyle: { color: cellColor, borderColor: palette.ink, borderWidth: 2, opacity: 1 },
+              label: { color: cellLabel, opacity: 1 },
             },
           };
         });
@@ -570,10 +584,16 @@ export function MarketOverviewPage() {
             gapWidth: 1,
           },
           emphasis: {
+            focus: 'none',
             itemStyle: {
               borderColor: palette.ink,
               borderWidth: 2,
             },
+            label: { opacity: 1 },
+          },
+          blur: {
+            itemStyle: { opacity: 1 },
+            label: { opacity: 1 },
           },
           data: treeData,
         },

@@ -10,6 +10,24 @@ export function hexAlpha(hex: string, alpha: number): string {
   return `rgba(${r}, ${g}, ${b}, ${Math.max(0, Math.min(1, alpha)).toFixed(3)})`;
 }
 
+/** Pre-blend a foreground hex color over a background hex color into a solid #RRGGBB string. */
+export function blendHex(fgHex: string, bgHex: string, alpha: number): string {
+  const parse = (hex: string): [number, number, number] => {
+    const clean = hex.replace('#', '');
+    if (clean.length !== 6) return [128, 128, 128];
+    return [
+      parseInt(clean.slice(0, 2), 16),
+      parseInt(clean.slice(2, 4), 16),
+      parseInt(clean.slice(4, 6), 16),
+    ];
+  };
+  const a = Math.max(0, Math.min(1, alpha));
+  const [fr, fg, fb] = parse(fgHex);
+  const [br, bg, bb] = parse(bgHex);
+  const toHex = (n: number) => Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, '0');
+  return `#${toHex(fr * a + br * (1 - a))}${toHex(fg * a + bg * (1 - a))}${toHex(fb * a + bb * (1 - a))}`;
+}
+
 /** Base ECharts tooltip styling matched strictly to theme tokens. */
 export function chartTooltipStyle(palette: ThemePalette) {
   return {
