@@ -1,15 +1,17 @@
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import type * as echarts from 'echarts';
-import { Check, ChevronRight, Plus, Sparkles } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Check, ChevronRight, MessageSquare, Plus } from 'lucide-react';
 import { api } from '../api';
 import { AiAnalystPanel } from '../components/AiAnalystPanel';
 import { DataTable, type TableColumn } from '../components/DataTable';
 import { EChartBox } from '../components/EChartBox';
 import { KpiCard } from '../components/KpiCard';
 import { useAppState } from '../state/AppStateContext';
+import { useTheme } from '../state/ThemeContext';
 import { fmtCompactNumber, fmtCompactPKR, fmtNumber, fmtPercent, pctColorClass } from '../utils/format';
+import { chartTooltipStyle, hexAlpha } from '../utils/themeChart';
 
 type ChartType = 'Candlestick' | 'Line' | 'Daily bars';
 type OverlayName = 'SMA 20' | 'SMA 50' | 'SMA 200' | 'EMA 20' | 'Bollinger Bands';
@@ -39,12 +41,12 @@ const PEER_COLUMNS: TableColumn[] = [
 export function StockViewPage() {
   const { symbol } = useParams<{ symbol?: string }>();
   const activeSymbol = (symbol || 'OGDC').toUpperCase();
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const { range, customStart, customEnd, hasInCompare, toggleCompare, addToCompare } = useAppState();
+  const { palette } = useTheme();
 
-  const [chartType, setChartType] = useState<ChartType>(
-    (searchParams.get('chart') as ChartType) || 'Candlestick'
-  );
+  const [chartType, setChartType] = useState<ChartType>((searchParams.get('chart') as ChartType) || 'Candlestick');
   const [scale, setScale] = useState<'Linear' | 'Log'>('Linear');
   const [overlays, setOverlays] = useState<OverlayName[]>(['SMA 20', 'SMA 50']);
   const [showRsi, setShowRsi] = useState(true);
@@ -72,15 +74,15 @@ export function StockViewPage() {
   });
 
   const toggleOverlay = (name: OverlayName) => {
-    setOverlays((prev) =>
-      prev.includes(name) ? prev.filter((item) => item !== name) : [...prev, name]
-    );
+    setOverlays((prev) => (prev.includes(name) ? prev.filter((item) => item !== name) : [...prev, name]));
   };
 
   const mainChartOption = useMemo<echarts.EChartsCoreOption>(() => {
     const bars = data?.bars || [];
     if (!bars.length) return {};
 
+    const mutedCol = hexAlpha(palette.ink, 0.68);
+    const gridCol = hexAlpha(palette.ink, 0.12);
     const dates = bars.map((b) => b.date);
     const activePanels: Array<'RSI' | 'MACD' | 'Stochastic'> = [];
     if (showRsi) activePanels.push('RSI');
@@ -105,18 +107,18 @@ export function StockViewPage() {
         gridIndex: idx,
         data: dates,
         boundaryGap: true,
-        axisLine: { lineStyle: { color: 'rgba(165,195,205,0.18)' } },
-        axisLabel: { show: idx === totalPanels - 1, color: '#8ca3ae', fontSize: 10 },
+        axisLine: { lineStyle: { color: gridCol } },
+        axisLabel: { show: idx === totalPanels - 1, color: mutedCol, fontSize: 10 },
       });
       yAxes.push({
         type: idx === 0 && scale === 'Log' ? 'log' : 'value',
         gridIndex: idx,
         scale: true,
         name: idx === 0 ? 'PKR' : idx === 1 ? 'Vol' : activePanels[idx - 2],
-        nameTextStyle: { color: '#78909c', fontSize: 10 },
-        splitLine: { lineStyle: { color: 'rgba(165,195,205,0.09)' } },
+        nameTextStyle: { color: mutedCol, fontSize: 10 },
+        splitLine: { lineStyle: { color: gridCol } },
         axisLabel: {
-          color: '#8ca3ae',
+          color: mutedCol,
           fontSize: 10,
           formatter: idx === 1 ? (v: number) => fmtCompactNumber(v) : undefined,
         },
@@ -134,10 +136,10 @@ export function StockViewPage() {
         yAxisIndex: 0,
         data: bars.map((b) => [b.open ?? b.close, b.close, b.low ?? b.close, b.high ?? b.close]),
         itemStyle: {
-          color: '#48d5ad',
-          color0: '#ff7875',
-          borderColor: '#48d5ad',
-          borderColor0: '#ff7875',
+          color: palette.gain,
+          color0: palette.loss,
+          borderColor: palette.gain,
+          borderColor0: palette.loss,
         },
       });
     } else if (chartType === 'Daily bars') {
@@ -147,7 +149,7 @@ export function StockViewPage() {
         xAxisIndex: 0,
         yAxisIndex: 0,
         data: bars.map((b) => b.close),
-        itemStyle: { color: '#48d5ad' },
+        itemStyle: { color: hexAlpha(palette.ink, 0.72) },
       });
     } else {
       series.push({
@@ -157,16 +159,16 @@ export function StockViewPage() {
         yAxisIndex: 0,
         showSymbol: false,
         data: bars.map((b) => b.close),
-        lineStyle: { color: '#48d5ad', width: 2 },
-        areaStyle: { color: 'rgba(72,213,173,0.1)' },
+        lineStyle: { color: palette.ink, width: 1.75 },
+        areaStyle: { color: hexAlpha(palette.ink, 0.06) },
       });
     }
 
-    const overlaySpecs: Array<{ name: OverlayName; field: keyof typeof bars[number]; color: string }> = [
-      { name: 'SMA 20', field: 'sma_20', color: '#f3c976' },
-      { name: 'SMA 50', field: 'sma_50', color: '#8da4ff' },
-      { name: 'SMA 200', field: 'sma_200', color: '#db9eff' },
-      { name: 'EMA 20', field: 'ema_20', color: '#ff9f70' },
+    const overlaySpecs: Array<{ name: OverlayName; field: keyof typeof bars[number]; opacity: number; dash: 'solid' | 'dashed' | 'dotted' }> = [
+      { name: 'SMA 20', field: 'sma_20', opacity: 0.9, dash: 'dashed' },
+      { name: 'SMA 50', field: 'sma_50', opacity: 0.65, dash: 'solid' },
+      { name: 'SMA 200', field: 'sma_200', opacity: 0.45, dash: 'solid' },
+      { name: 'EMA 20', field: 'ema_20', opacity: 0.55, dash: 'dotted' },
     ];
     for (const spec of overlaySpecs) {
       if (overlays.includes(spec.name)) {
@@ -177,7 +179,7 @@ export function StockViewPage() {
           yAxisIndex: 0,
           showSymbol: false,
           data: bars.map((b) => b[spec.field]),
-          lineStyle: { color: spec.color, width: 1.3 },
+          lineStyle: { color: hexAlpha(palette.ink, spec.opacity), width: 1.25, type: spec.dash },
         });
       }
     }
@@ -195,14 +197,12 @@ export function StockViewPage() {
           yAxisIndex: 0,
           showSymbol: false,
           data: bars.map((b) => b[key]),
-          lineStyle: { color: '#7f9b9f', width: 1, type: 'dotted' },
+          lineStyle: { color: hexAlpha(palette.ink, 0.35), width: 1, type: 'dotted' },
         });
       }
     }
 
-    const anomalyPoints = bars
-      .filter((b) => Boolean(b.is_anomaly))
-      .map((b) => [b.date, b.close]);
+    const anomalyPoints = bars.filter((b) => Boolean(b.is_anomaly)).map((b) => [b.date, b.close]);
     if (anomalyPoints.length > 0) {
       series.push({
         name: 'Flagged Bar',
@@ -210,13 +210,12 @@ export function StockViewPage() {
         xAxisIndex: 0,
         yAxisIndex: 0,
         symbol: 'diamond',
-        symbolSize: 8,
+        symbolSize: 7,
         data: anomalyPoints,
-        itemStyle: { color: '#ff9f70' },
+        itemStyle: { color: palette.ink },
       });
     }
 
-    // Volume Pane
     series.push({
       name: 'Volume',
       type: 'bar',
@@ -225,7 +224,7 @@ export function StockViewPage() {
       data: bars.map((b) => ({
         value: b.volume ?? 0,
         itemStyle: {
-          color: b.close >= (b.open ?? b.close) ? 'rgba(72,213,173,0.62)' : 'rgba(255,120,117,0.62)',
+          color: hexAlpha(b.close >= (b.open ?? b.close) ? palette.gain : palette.loss, 0.55),
         },
       })),
     });
@@ -236,7 +235,7 @@ export function StockViewPage() {
       yAxisIndex: 1,
       showSymbol: false,
       data: bars.map((b) => b.volume_avg20),
-      lineStyle: { color: '#f3c976', width: 1.2 },
+      lineStyle: { color: palette.ink, width: 1.1, type: 'dashed' },
     });
 
     let panelIdx = 2;
@@ -248,15 +247,12 @@ export function StockViewPage() {
         yAxisIndex: panelIdx,
         showSymbol: false,
         data: bars.map((b) => b.rsi_14),
-        lineStyle: { color: '#c29aff', width: 1.5 },
+        lineStyle: { color: palette.ink, width: 1.4 },
         markLine: {
           silent: true,
           symbol: 'none',
-          lineStyle: { type: 'dashed', width: 1 },
-          data: [
-            { yAxis: 70, lineStyle: { color: 'rgba(255,120,117,0.65)' } },
-            { yAxis: 30, lineStyle: { color: 'rgba(72,213,173,0.65)' } },
-          ],
+          lineStyle: { type: 'dashed', width: 1, color: hexAlpha(palette.ink, 0.35) },
+          data: [{ yAxis: 70 }, { yAxis: 30 }],
         },
       });
       panelIdx++;
@@ -269,9 +265,7 @@ export function StockViewPage() {
         yAxisIndex: panelIdx,
         data: bars.map((b) => ({
           value: b.macd_histogram,
-          itemStyle: {
-            color: (b.macd_histogram ?? 0) >= 0 ? 'rgba(72,213,173,0.55)' : 'rgba(255,120,117,0.55)',
-          },
+          itemStyle: { color: hexAlpha((b.macd_histogram ?? 0) >= 0 ? palette.gain : palette.loss, 0.55) },
         })),
       });
       series.push({
@@ -281,7 +275,7 @@ export function StockViewPage() {
         yAxisIndex: panelIdx,
         showSymbol: false,
         data: bars.map((b) => b.macd),
-        lineStyle: { color: '#67baff', width: 1.4 },
+        lineStyle: { color: palette.ink, width: 1.3 },
       });
       series.push({
         name: 'Signal',
@@ -290,7 +284,7 @@ export function StockViewPage() {
         yAxisIndex: panelIdx,
         showSymbol: false,
         data: bars.map((b) => b.macd_signal),
-        lineStyle: { color: '#f3c976', width: 1.2 },
+        lineStyle: { color: hexAlpha(palette.ink, 0.55), width: 1.1, type: 'dashed' },
       });
       panelIdx++;
     }
@@ -302,15 +296,12 @@ export function StockViewPage() {
         yAxisIndex: panelIdx,
         showSymbol: false,
         data: bars.map((b) => b.stochastic),
-        lineStyle: { color: '#a89bff', width: 1.4 },
+        lineStyle: { color: palette.ink, width: 1.3 },
         markLine: {
           silent: true,
           symbol: 'none',
-          lineStyle: { type: 'dashed', width: 1 },
-          data: [
-            { yAxis: 80, lineStyle: { color: 'rgba(255,120,117,0.65)' } },
-            { yAxis: 20, lineStyle: { color: 'rgba(72,213,173,0.65)' } },
-          ],
+          lineStyle: { type: 'dashed', width: 1, color: hexAlpha(palette.ink, 0.35) },
+          data: [{ yAxis: 80 }, { yAxis: 20 }],
         },
       });
     }
@@ -318,131 +309,82 @@ export function StockViewPage() {
     const allAxisIndices = Array.from({ length: totalPanels }, (_, i) => i);
 
     return {
-      tooltip: {
-        trigger: 'axis',
-        axisPointer: { type: 'cross' },
-        backgroundColor: '#10212b',
-        borderColor: 'rgba(165,195,205,0.2)',
-        textStyle: { color: '#e7f0f3', fontSize: 11 },
-      },
+      tooltip: { trigger: 'axis', axisPointer: { type: 'cross' }, ...chartTooltipStyle(palette) },
       axisPointer: { link: [{ xAxisIndex: 'all' }] },
-      legend: { top: 2, textStyle: { color: '#c7d5db', fontSize: 10 }, type: 'scroll' },
+      legend: { top: 2, textStyle: { color: palette.ink, fontSize: 10 }, type: 'scroll' },
       grid: grids,
       xAxis: xAxes,
       yAxis: yAxes,
       dataZoom: [
         { type: 'inside', xAxisIndex: allAxisIndices },
-        { type: 'slider', xAxisIndex: allAxisIndices, height: 18, bottom: 4, borderColor: 'transparent' },
+        { type: 'slider', xAxisIndex: allAxisIndices, height: 18, bottom: 4, borderColor: gridCol, textStyle: { color: mutedCol } },
       ],
       series,
     };
-  }, [activeSymbol, chartType, data?.bars, overlays, scale, showMacd, showRsi, showStoch]);
+  }, [activeSymbol, chartType, data?.bars, overlays, scale, showMacd, showRsi, showStoch, palette]);
 
   const peerChartOption = useMemo<echarts.EChartsCoreOption>(() => {
     const rows = data?.peer_overlay || [];
     if (!rows.length || peerSymbol === 'None') return {};
+    const mutedCol = hexAlpha(palette.ink, 0.68);
+    const gridCol = hexAlpha(palette.ink, 0.12);
     return {
-      tooltip: {
-        trigger: 'axis',
-        backgroundColor: '#10212b',
-        borderColor: 'rgba(165,195,205,0.2)',
-        textStyle: { color: '#e7f0f3', fontSize: 11 },
-      },
-      legend: { top: 4, textStyle: { color: '#c7d5db', fontSize: 11 } },
-      grid: { left: 48, right: 20, top: 36, bottom: 26 },
-      xAxis: {
-        type: 'category',
-        data: rows.map((r) => r.date),
-        axisLabel: { color: '#8ca3ae', fontSize: 10 },
-      },
-      yAxis: {
-        type: 'value',
-        scale: true,
-        axisLabel: { color: '#8ca3ae', fontSize: 10 },
-        splitLine: { lineStyle: { color: 'rgba(165,195,205,0.1)' } },
-      },
+      tooltip: { trigger: 'axis', ...chartTooltipStyle(palette) },
+      legend: { top: 2, textStyle: { color: palette.ink, fontSize: 11 } },
+      grid: { left: 48, right: 20, top: 32, bottom: 24 },
+      xAxis: { type: 'category', data: rows.map((r) => r.date), axisLabel: { color: mutedCol, fontSize: 10 } },
+      yAxis: { type: 'value', scale: true, axisLabel: { color: mutedCol, fontSize: 10 }, splitLine: { lineStyle: { color: gridCol } } },
       series: [
-        {
-          name: activeSymbol,
-          type: 'line',
-          showSymbol: false,
-          data: rows.map((r) => r[activeSymbol]),
-          lineStyle: { color: '#48d5ad', width: 2 },
-        },
-        {
-          name: peerSymbol,
-          type: 'line',
-          showSymbol: false,
-          data: rows.map((r) => r[peerSymbol]),
-          lineStyle: { color: '#8da4ff', width: 2 },
-        },
+        { name: activeSymbol, type: 'line', showSymbol: false, data: rows.map((r) => r[activeSymbol]), lineStyle: { color: palette.ink, width: 1.75 } },
+        { name: peerSymbol, type: 'line', showSymbol: false, data: rows.map((r) => r[peerSymbol]), lineStyle: { color: hexAlpha(palette.ink, 0.55), width: 1.5, type: 'dashed' } },
       ],
     };
-  }, [activeSymbol, data?.peer_overlay, peerSymbol]);
+  }, [activeSymbol, data?.peer_overlay, peerSymbol, palette]);
 
   const seasonalityOption = useMemo<echarts.EChartsCoreOption>(() => {
     const rows = data?.seasonality || [];
     if (!rows.length) return {};
+    const mutedCol = hexAlpha(palette.ink, 0.68);
     const years = Array.from(new Set(rows.map((r) => r.year))).sort((a, b) => a - b);
     const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-    const points = rows.map((r) => [
-      r.month - 1,
-      years.indexOf(r.year),
-      r.return_pct !== null ? Number(r.return_pct.toFixed(1)) : null,
-    ]);
+    const points = rows.map((r) => [r.month - 1, years.indexOf(r.year), r.return_pct !== null ? Number(r.return_pct.toFixed(1)) : null]);
     return {
       tooltip: {
         position: 'top',
-        backgroundColor: '#10212b',
-        borderColor: 'rgba(165,195,205,0.2)',
-        textStyle: { color: '#e7f0f3', fontSize: 11 },
+        ...chartTooltipStyle(palette),
         formatter: (p: any) =>
           `${months[p.value[0]]} ${years[p.value[1]]}: <b>${p.value[2] !== null ? fmtPercent(p.value[2]) : '—'}</b>`,
       },
-      grid: { left: 52, right: 20, top: 18, bottom: 48 },
-      xAxis: { type: 'category', data: months, axisLabel: { color: '#b8cbd3', fontSize: 11 } },
-      yAxis: {
-        type: 'category',
-        data: years.map(String),
-        axisLabel: { color: '#b8cbd3', fontSize: 11 },
-      },
+      grid: { left: 52, right: 20, top: 14, bottom: 48 },
+      xAxis: { type: 'category', data: months, axisLabel: { color: palette.ink, fontSize: 11 } },
+      yAxis: { type: 'category', data: years.map(String), axisLabel: { color: palette.ink, fontSize: 11 } },
       visualMap: {
         min: -15,
         max: 15,
         orient: 'horizontal',
         left: 'center',
         bottom: 4,
-        textStyle: { color: '#8ca3ae', fontSize: 10 },
-        inRange: { color: ['#ed7373', '#172a33', '#48d5ad'] },
+        textStyle: { color: mutedCol, fontSize: 10 },
+        inRange: { color: [palette.loss, palette.bg, palette.gain] },
       },
-      series: [
-        {
-          type: 'heatmap',
-          data: points,
-          label: { show: true, fontSize: 9, color: '#eef5f7' },
-        },
-      ],
+      series: [{ type: 'heatmap', data: points, label: { show: true, fontSize: 9, color: palette.ink } }],
     };
-  }, [data?.seasonality]);
+  }, [data?.seasonality, palette]);
 
   if (isLoading && !data) {
     return (
-      <div className="space-y-4 animate-pulse">
-        <div className="h-10 w-64 rounded-lg bg-[#10202b]" />
-        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
-          {Array.from({ length: 7 }).map((_, i) => (
-            <div key={i} className="h-20 rounded-xl bg-[#10202b]" />
-          ))}
-        </div>
-        <div className="h-[520px] rounded-xl bg-[#10202b]" />
+      <div className="space-y-4">
+        <div className="h-20 terminal-panel animate-pulse" />
+        <div className="h-[480px] terminal-panel animate-pulse" />
       </div>
     );
   }
 
   if (error && !data) {
     return (
-      <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-6 text-sm text-rose-200">
-        {error instanceof Error ? error.message : 'Failed to load stock details.'}
+      <div className="terminal-panel p-4 flex items-center gap-2 text-[14px]">
+        <AlertTriangle className="w-4 h-4 shrink-0" />
+        <span>{error instanceof Error ? error.message : 'Failed to load stock details.'}</span>
       </div>
     );
   }
@@ -456,50 +398,42 @@ export function StockViewPage() {
   const rangePct = high52 > low52 ? Math.max(0, Math.min(100, ((lastPrice - low52) / (high52 - low52)) * 100)) : 50;
 
   const activePanelsCount = (showRsi ? 1 : 0) + (showMacd ? 1 : 0) + (showStoch ? 1 : 0);
-  const chartHeight = 520 + activePanelsCount * 115;
+  const chartHeight = 480 + activePanelsCount * 110;
 
   return (
-    <div className="space-y-6">
-      {/* Header & Breadcrumb */}
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-1.5 text-xs text-[#8ca3ae] mb-1">
-            <Link to="/" className="hover:text-white">
-              Market
-            </Link>
-            <ChevronRight className="w-3.5 h-3.5" />
-            <Link to={`/sectors/${encodeURIComponent(data.sector)}`} className="hover:text-white">
+    <div className="space-y-5">
+      {/* Explicit Back Link & Breadcrumb + Actions */}
+      <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[var(--border)]">
+        <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            onClick={() => (window.history.length > 1 ? navigate(-1) : navigate('/'))}
+            className="terminal-btn h-8 px-2.5 text-[13px] inline-flex items-center gap-1.5"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" /> Back
+          </button>
+          <div className="flex items-center gap-1.5 text-[13px] text-[var(--ink-muted)]">
+            <Link to={`/sectors/${encodeURIComponent(data.sector)}`} className="terminal-link">
               {data.sector}
             </Link>
             <ChevronRight className="w-3.5 h-3.5" />
-            <span className="text-[#eef5f7] font-semibold">{data.symbol}</span>
-          </div>
-          <div className="flex flex-wrap items-baseline gap-3">
-            <h1 className="text-2xl font-bold tracking-tight text-[#eef5f7]">{data.symbol}</h1>
-            <span className="text-sm text-[#9cb1bb]">{data.name}</span>
-            {isFetching && (
-              <span className="rounded-full border border-[#48d5ad]/30 bg-[#48d5ad]/10 px-2 py-0.5 text-[10px] font-medium text-[#66e5c0]">
-                Updating…
-              </span>
-            )}
+            <span className="text-[var(--ink)] font-semibold">{data.symbol}</span>
+            <span className="hidden sm:inline">· {data.name}</span>
+            {isFetching && <span className="ml-2 text-[12px]">Updating…</span>}
           </div>
         </div>
 
         <div className="flex items-center gap-2">
           <Link
             to={`/trading?symbol=${encodeURIComponent(data.symbol)}&mode=paper`}
-            className="h-8 inline-flex items-center gap-1.5 rounded-lg border border-sky-400/35 bg-sky-500/12 px-3 text-xs font-medium text-sky-200 hover:bg-sky-500/20 transition"
+            className="terminal-btn-primary h-8 px-3 text-[13px] inline-flex items-center gap-1.5"
           >
-            <Plus className="w-3.5 h-3.5" /> Trade / Log {data.symbol}
+            <Plus className="w-3.5 h-3.5" /> Trade {data.symbol}
           </Link>
           <button
             type="button"
             onClick={() => toggleCompare('stock', data.symbol)}
-            className={`h-8 inline-flex items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition cursor-pointer ${
-              hasInCompare('stock', data.symbol)
-                ? 'border-[#48d5ad]/50 bg-[#48d5ad]/15 text-[#58dfb7]'
-                : 'border-[rgba(165,195,205,0.2)] bg-[#0d1922] text-[#e7f0f3] hover:border-[#48d5ad]/40'
-            }`}
+            className="terminal-btn h-8 px-2.5 text-[13px] inline-flex items-center gap-1.5"
           >
             {hasInCompare('stock', data.symbol) ? (
               <>
@@ -507,7 +441,7 @@ export function StockViewPage() {
               </>
             ) : (
               <>
-                <Plus className="w-3.5 h-3.5" /> Add {data.symbol} to Compare
+                <Plus className="w-3.5 h-3.5" /> Compare
               </>
             )}
           </button>
@@ -515,54 +449,50 @@ export function StockViewPage() {
       </div>
 
       {!data.has_history ? (
-        <div className="rounded-xl border border-amber-400/30 bg-amber-500/10 p-6 text-sm text-amber-200">
-          No daily price history is saved for {data.symbol} yet. Run the sync worker or check Data &amp; Coverage.
+        <div className="terminal-panel p-4 flex items-center gap-2 text-[13px]">
+          <AlertTriangle className="w-4 h-4 shrink-0" />
+          <span>No daily price history is saved for {data.symbol} yet. Run sync or check Data &amp; Coverage.</span>
         </div>
       ) : (
         <>
-          {/* KPI Strip */}
           {m && (
-            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
-              <KpiCard
-                label="Last Price"
-                value={`PKR ${fmtNumber(m.last_price)}`}
-                delta={m.daily_change_pct}
-                deltaText={fmtPercent(m.daily_change_pct)}
-              />
-              <KpiCard
-                label={`Return (${range})`}
-                value={fmtPercent(m.selected_range_return_pct)}
-                delta={m.selected_range_return_pct}
-              />
-              <KpiCard label="Market Cap" value={fmtCompactPKR(m.market_cap)} />
-              <KpiCard label="P/E Ratio" value={fmtNumber(m.pe_ratio)} />
-              <KpiCard label="Div Yield" value={fmtPercent(m.dividend_yield)} />
-              <KpiCard
-                label="Volatility (Ann.)"
-                value={fmtPercent(m.volatility_pct)}
-                subtext={`${m.sessions} sessions`}
-              />
-              <KpiCard label="30d Avg Vol" value={fmtCompactNumber(m.volume_avg_30d)} />
+            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 border border-[var(--border)] rounded overflow-hidden">
+              <div className="border-r border-b lg:border-b-0 border-[var(--border)]">
+                <KpiCard flat label="Last Price" value={`PKR ${fmtNumber(m.last_price)}`} delta={m.daily_change_pct} deltaText={fmtPercent(m.daily_change_pct)} />
+              </div>
+              <div className="sm:border-r border-b lg:border-b-0 border-[var(--border)]">
+                <KpiCard flat label={`Return (${range})`} value={fmtPercent(m.selected_range_return_pct)} delta={m.selected_range_return_pct} />
+              </div>
+              <div className="border-r border-b lg:border-b-0 border-[var(--border)]">
+                <KpiCard flat label="Market Cap" value={fmtCompactPKR(m.market_cap)} />
+              </div>
+              <div className="lg:border-r border-b lg:border-b-0 border-[var(--border)]">
+                <KpiCard flat label="P/E Ratio" value={fmtNumber(m.pe_ratio)} />
+              </div>
+              <div className="border-r border-b sm:border-b-0 border-[var(--border)]">
+                <KpiCard flat label="Div Yield" value={fmtPercent(m.dividend_yield)} />
+              </div>
+              <div className="sm:border-r border-b sm:border-b-0 border-[var(--border)]">
+                <KpiCard flat label="Volatility (Ann.)" value={fmtPercent(m.volatility_pct)} subtext={`${m.sessions} sessions`} />
+              </div>
+              <div className="col-span-2 sm:col-span-1">
+                <KpiCard flat label="30d Avg Vol" value={fmtCompactNumber(m.volume_avg_30d)} />
+              </div>
             </div>
           )}
 
-          {/* 52-Week Range Position Bar */}
           {m && high52 > 0 && (
-            <div className="rounded-xl border border-[rgba(165,195,205,0.14)] bg-[#0c1821] px-4 py-3">
-              <div className="flex items-center justify-between text-xs mb-2">
-                <span className="text-[#8ca3ae]">52-Week Price Range (latest 252 saved sessions)</span>
-                <span className="font-mono-num text-[#dce8ed]">
-                  PKR {fmtNumber(low52)} — <strong className="text-[#58dfb7]">PKR {fmtNumber(lastPrice)}</strong> — PKR{' '}
-                  {fmtNumber(high52)}
+            <div className="terminal-panel px-4 py-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] mb-2">
+                <span className="text-[var(--ink-muted)]">52-Week Range (latest 252 sessions)</span>
+                <span className="tabular-nums">
+                  PKR {fmtNumber(low52)} — <strong>PKR {fmtNumber(lastPrice)}</strong> — PKR {fmtNumber(high52)}
                 </span>
               </div>
-              <div className="relative h-2 rounded-full bg-[#162a36]">
+              <div className="relative h-1.5 bg-[var(--border)]">
+                <div className="absolute inset-y-0 left-0 bg-[var(--ink)] opacity-40" style={{ width: `${rangePct}%` }} />
                 <div
-                  className="absolute inset-y-0 left-0 rounded-full bg-gradient-to-r from-[#ff7875]/60 via-[#8da4ff]/60 to-[#48d5ad]/80"
-                  style={{ width: `${rangePct}%` }}
-                />
-                <div
-                  className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3.5 h-3.5 rounded-full bg-[#48d5ad] border-2 border-[#071017] shadow"
+                  className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-2.5 h-3.5 bg-[var(--ink)] border border-[var(--bg)]"
                   style={{ left: `${rangePct}%` }}
                 />
               </div>
@@ -570,9 +500,9 @@ export function StockViewPage() {
           )}
 
           {/* Chart Toolbar */}
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[rgba(165,195,205,0.14)] bg-[#0c1821] px-4 py-2.5 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-3 text-[12px]">
             <div className="flex flex-wrap items-center gap-2">
-              <div className="inline-flex rounded-lg border border-[rgba(165,195,205,0.16)] bg-[#09141c] p-0.5">
+              <div className="inline-flex border border-[var(--border)] rounded overflow-hidden">
                 {(['Candlestick', 'Line', 'Daily bars'] as ChartType[]).map((t) => (
                   <button
                     key={t}
@@ -588,10 +518,8 @@ export function StockViewPage() {
                         { replace: true }
                       );
                     }}
-                    className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition cursor-pointer ${
-                      chartType === t
-                        ? 'bg-[#48d5ad] text-[#061318] font-semibold'
-                        : 'text-[#9cb1bb] hover:text-white'
+                    className={`px-2.5 h-7 cursor-pointer ${
+                      chartType === t ? 'bg-[var(--ink)] text-[var(--bg)] font-medium' : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
                     }`}
                   >
                     {t}
@@ -599,14 +527,14 @@ export function StockViewPage() {
                 ))}
               </div>
 
-              <div className="inline-flex rounded-lg border border-[rgba(165,195,205,0.16)] bg-[#09141c] p-0.5">
+              <div className="inline-flex border border-[var(--border)] rounded overflow-hidden">
                 {(['Linear', 'Log'] as const).map((s) => (
                   <button
                     key={s}
                     type="button"
                     onClick={() => setScale(s)}
-                    className={`px-2 py-1 rounded-md text-[11px] font-medium cursor-pointer ${
-                      scale === s ? 'bg-[#1a3342] text-white' : 'text-[#8ca3ae] hover:text-white'
+                    className={`px-2 h-7 cursor-pointer ${
+                      scale === s ? 'bg-[var(--ink)] text-[var(--bg)] font-medium' : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
                     }`}
                   >
                     {s}
@@ -622,10 +550,8 @@ export function StockViewPage() {
                       key={ov}
                       type="button"
                       onClick={() => toggleOverlay(ov)}
-                      className={`px-2 py-1 rounded-md border text-[11px] transition cursor-pointer ${
-                        active
-                          ? 'border-[#48d5ad]/45 bg-[#48d5ad]/12 text-[#7de5c7]'
-                          : 'border-[rgba(165,195,205,0.14)] bg-[#09141c] text-[#8ca3ae] hover:text-white'
+                      className={`px-2 h-7 rounded border cursor-pointer ${
+                        active ? 'border-[var(--ink)] text-[var(--ink)] font-medium' : 'border-[var(--border)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
                       }`}
                     >
                       {ov}
@@ -635,32 +561,17 @@ export function StockViewPage() {
               </div>
             </div>
 
-            <div className="flex items-center gap-3 text-[11px] text-[#c7d7de]">
+            <div className="flex items-center gap-3">
               <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={showRsi}
-                  onChange={(e) => setShowRsi(e.target.checked)}
-                  className="accent-[#48d5ad]"
-                />
+                <input type="checkbox" checked={showRsi} onChange={(e) => setShowRsi(e.target.checked)} className="accent-[var(--ink)]" />
                 RSI (14)
               </label>
               <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={showMacd}
-                  onChange={(e) => setShowMacd(e.target.checked)}
-                  className="accent-[#48d5ad]"
-                />
+                <input type="checkbox" checked={showMacd} onChange={(e) => setShowMacd(e.target.checked)} className="accent-[var(--ink)]" />
                 MACD
               </label>
               <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={showStoch}
-                  onChange={(e) => setShowStoch(e.target.checked)}
-                  className="accent-[#48d5ad]"
-                />
+                <input type="checkbox" checked={showStoch} onChange={(e) => setShowStoch(e.target.checked)} className="accent-[var(--ink)]" />
                 Stochastic
               </label>
             </div>
@@ -668,88 +579,62 @@ export function StockViewPage() {
 
           <EChartBox
             title={`${data.symbol} · ${chartType}`}
-            subtitle="Scroll to zoom, drag slider to pan, hover for OHLCV & technical values"
+            subtitle="Scroll to zoom, drag slider to pan"
             option={mainChartOption}
             height={chartHeight}
             filename={`psx-${data.symbol}-chart`}
           />
 
-          {/* Peer Overlay */}
           {data.peer_candidates && data.peer_candidates.length > 0 && (
-            <div className="rounded-xl border border-[rgba(165,195,205,0.14)] bg-[#0c1821] p-4 space-y-3">
+            <div className="terminal-panel p-4 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <h3 className="text-sm font-semibold text-[#eef5f7]">Peer Comparison Overlay</h3>
-                  <p className="text-xs text-[#8ca3ae]">
-                    Rebase closes to 100 against a same-sector peer over the selected window
-                  </p>
+                  <h3 className="text-[14px] font-semibold">Peer Comparison Overlay</h3>
+                  <p className="text-[12px] text-[var(--ink-muted)]">Solid: {data.symbol}, dashed: peer (rebased to 100)</p>
                 </div>
                 <div className="flex items-center gap-2">
-                  <select
-                    value={peerSymbol}
-                    onChange={(e) => setPeerSymbol(e.target.value)}
-                    className="h-8 rounded-lg border border-[rgba(165,195,205,0.18)] bg-[#09141c] px-2.5 text-xs text-[#e7f0f3]"
-                  >
+                  <select value={peerSymbol} onChange={(e) => setPeerSymbol(e.target.value)} className="terminal-input h-8 px-2 text-[13px]">
                     <option value="None">Select a peer…</option>
                     {data.peer_candidates.map((p) => (
-                      <option key={p} value={p}>
-                        {p}
-                      </option>
+                      <option key={p} value={p}>{p}</option>
                     ))}
                   </select>
                   {peerSymbol !== 'None' && (
-                    <button
-                      type="button"
-                      onClick={() => addToCompare('stock', peerSymbol)}
-                      className="h-8 inline-flex items-center gap-1 rounded-lg border border-[rgba(165,195,205,0.18)] bg-[#10202b] px-2.5 text-xs text-[#58dfb7] hover:border-[#48d5ad]/40 cursor-pointer"
-                    >
+                    <button type="button" onClick={() => addToCompare('stock', peerSymbol)} className="terminal-btn h-8 px-2.5 text-[12px] inline-flex items-center gap-1">
                       <Plus className="w-3.5 h-3.5" /> Compare {peerSymbol}
                     </button>
                   )}
                 </div>
               </div>
               {peerSymbol !== 'None' && (data.peer_overlay?.length ?? 0) > 0 && (
-                <EChartBox
-                  option={peerChartOption}
-                  height={280}
-                  filename={`psx-${data.symbol}-vs-${peerSymbol}`}
-                />
+                <EChartBox option={peerChartOption} height={280} filename={`psx-${data.symbol}-vs-${peerSymbol}`} />
               )}
             </div>
           )}
 
-          {/* Returns vs Sector & Market + Peer Leaders */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-            <div className="lg:col-span-5 rounded-xl border border-[rgba(165,195,205,0.14)] bg-[#0c1821] overflow-hidden">
-              <div className="px-4 py-3 border-b border-[rgba(165,195,205,0.1)]">
-                <h3 className="text-sm font-semibold text-[#eef5f7]">Returns vs Sector &amp; Market</h3>
-                <p className="text-xs text-[#8ca3ae]">
-                  Sector is cap-weighted; PSX reference is synthetic top-80 basket
-                </p>
+            <div className="lg:col-span-5 terminal-panel overflow-hidden">
+              <div className="px-3 py-2.5 border-b border-[var(--border)]">
+                <h3 className="text-[13px] font-semibold">Returns vs Sector &amp; Market</h3>
+                <p className="text-[11px] text-[var(--ink-muted)]">Sector cap-weighted; PSX ref is synthetic top-80</p>
               </div>
               <div className="overflow-x-auto">
-                <table className="w-full text-xs text-left">
+                <table className="terminal-table">
                   <thead>
-                    <tr className="border-b border-[rgba(165,195,205,0.1)] bg-[#09141c]/70 text-[#8ca3ae]">
-                      <th className="py-2 px-3 font-medium">Period</th>
-                      <th className="py-2 px-3 font-medium text-right">{data.symbol}</th>
-                      <th className="py-2 px-3 font-medium text-right">Sector</th>
-                      <th className="py-2 px-3 font-medium text-right">PSX Top-80</th>
+                    <tr>
+                      <th className="sticky-col text-left">Period</th>
+                      <th className="text-right">{data.symbol}</th>
+                      <th className="text-right">Sector</th>
+                      <th className="text-right">PSX Top-80</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[rgba(165,195,205,0.07)]">
+                  <tbody>
                     {(data.returns_comparison || []).map((row) => (
-                      <tr key={row.period} className="hover:bg-white/5">
-                        <td className="py-2 px-3 font-medium text-[#e7f0f3]">{row.period}</td>
-                        <td className={`py-2 px-3 text-right font-mono-num ${pctColorClass(row.stock_return)}`}>
-                          {fmtPercent(row.stock_return)}
-                        </td>
-                        <td className={`py-2 px-3 text-right font-mono-num ${pctColorClass(row.sector_return)}`}>
-                          {fmtPercent(row.sector_return)}
-                        </td>
-                        <td className={`py-2 px-3 text-right font-mono-num ${pctColorClass(row.market_return)}`}>
-                          {fmtPercent(row.market_return)}
-                        </td>
+                      <tr key={row.period}>
+                        <td className="sticky-col font-medium">{row.period}</td>
+                        <td className={`text-right tabular-nums ${pctColorClass(row.stock_return)}`}>{fmtPercent(row.stock_return)}</td>
+                        <td className={`text-right tabular-nums ${pctColorClass(row.sector_return)}`}>{fmtPercent(row.sector_return)}</td>
+                        <td className={`text-right tabular-nums ${pctColorClass(row.market_return)}`}>{fmtPercent(row.market_return)}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -769,12 +654,11 @@ export function StockViewPage() {
             </div>
           </div>
 
-          {/* Bottom Tabbed Panel: AI Analysis / Seasonality / Daily OHLCV */}
-          <div className="rounded-xl border border-[rgba(165,195,205,0.14)] bg-[#0c1821] overflow-hidden">
-            <div className="flex flex-wrap items-center gap-1 px-4 pt-3 border-b border-[rgba(165,195,205,0.1)]">
+          <div className="terminal-panel overflow-hidden">
+            <div className="flex flex-wrap items-center gap-1 px-3 border-b border-[var(--border)]">
               {[
-                { id: 'ai', label: 'Optional AI Analysis (Groq)', icon: Sparkles },
-                { id: 'seasonality', label: 'Monthly Seasonality Heatmap' },
+                { id: 'ai', label: 'Optional AI Analysis', icon: MessageSquare },
+                { id: 'seasonality', label: 'Monthly Seasonality' },
                 { id: 'ohlcv', label: 'Daily OHLCV History' },
               ].map((tab) => {
                 const active = bottomTab === tab.id;
@@ -784,10 +668,8 @@ export function StockViewPage() {
                     key={tab.id}
                     type="button"
                     onClick={() => setBottomTab(tab.id as typeof bottomTab)}
-                    className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium border-b-2 transition cursor-pointer ${
-                      active
-                        ? 'border-[#48d5ad] text-[#66e5c0]'
-                        : 'border-transparent text-[#8ca3ae] hover:text-white'
+                    className={`inline-flex items-center gap-1.5 px-3 h-10 text-[13px] border-b-2 cursor-pointer ${
+                      active ? 'border-[var(--ink)] text-[var(--ink)] font-semibold' : 'border-transparent text-[var(--ink-muted)] hover:text-[var(--ink)]'
                     }`}
                   >
                     {Icon && <Icon className="w-3.5 h-3.5" />}
@@ -799,7 +681,6 @@ export function StockViewPage() {
 
             <div className="p-4">
               {bottomTab === 'ai' && <AiAnalystPanel scope="stock" symbol={data.symbol} />}
-
               {bottomTab === 'seasonality' && (
                 <EChartBox
                   option={seasonalityOption}
@@ -807,7 +688,6 @@ export function StockViewPage() {
                   filename={`psx-${data.symbol}-seasonality`}
                 />
               )}
-
               {bottomTab === 'ohlcv' && (
                 <DataTable
                   rows={[...(data.bars || [])].reverse()}
