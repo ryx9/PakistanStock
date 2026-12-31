@@ -208,6 +208,79 @@ def import_fundamentals_csv(
     return {"inserted": inserted, "errors": errors}
 
 
+FUNDAMENTALS_CSV_COLUMNS = [
+    "symbol",
+    "period",
+    "period_type",
+    "period_end_date",
+    "published_date",
+    "sales",
+    "gross_profit",
+    "net_profit",
+    "eps",
+    "operating_cash_flow",
+    "total_debt",
+    "cash",
+    "receivables",
+    "equity",
+    "total_assets",
+    "deposits",
+    "shares_outstanding",
+    "dividend_per_share",
+    "source",
+    "source_url",
+    "notes",
+]
+
+FUNDAMENTALS_CSV_TEMPLATE = ",".join(FUNDAMENTALS_CSV_COLUMNS) + "\n"
+
+
+def get_fundamentals_coverage(
+    *, index_tag: str = "KSE100", db_path: str | Path = DEFAULT_DB_PATH
+) -> dict[str, Any]:
+    """Summarize fundamental filing coverage, defaulting to the KSE-100 universe."""
+    ensure_fundamentals_tables(db_path)
+    tag = index_tag.strip().upper()
+    with connect(db_path) as conn:
+        covered_rows = conn.execute(
+            "SELECT DISTINCT UPPER(symbol) AS sym FROM financial_statements"
+        ).fetchall()
+        covered_set = {str(r["sym"]) for r in covered_rows}
+
+        has_inst = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='instruments'"
+        ).fetchone()
+        universe: list[str] = []
+        if has_inst:
+            cols = {r["name"] for r in conn.execute("PRAGMA table_info(instruments)").fetchall()}
+            if "listed_in" in cols and tag:
+                rows = conn.execute(
+                    "SELECT UPPER(symbol) AS sym FROM instruments WHERE is_debt=0 AND UPPER(COALESCE(listed_in,'')) LIKE ? ORDER BY symbol ASC",
+                    (f"%{tag}%",),
+                ).fetchall()
+                universe = [str(r["sym"]) for r in rows]
+            if not universe:
+                rows = conn.execute(
+                    "SELECT UPPER(symbol) AS sym FROM instruments WHERE is_debt=0 ORDER BY symbol ASC LIMIT 100"
+                ).fetchall()
+                universe = [str(r["sym"]) for r in rows]
+
+    covered_in_universe = [s for s in universe if s in covered_set]
+    missing_in_universe = [s for s in universe if s not in covered_set]
+    total = len(universe)
+    return {
+        "index_tag": tag,
+        "total_universe": total,
+        "covered_count": len(covered_in_universe),
+        "missing_count": len(missing_in_universe),
+        "coverage_pct": round((len(covered_in_universe) / total) * 100.0, 1) if total > 0 else 0.0,
+        "total_symbols_with_filings": len(covered_set),
+        "covered_symbols": covered_in_universe,
+        "missing_symbols": missing_in_universe,
+        "csv_template": FUNDAMENTALS_CSV_TEMPLATE,
+    }
+
+
 def list_financial_statements(
     symbol: str,
     *,

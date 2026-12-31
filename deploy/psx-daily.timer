@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily maintenance timer for PSX Market Explorer (post-close)
+
+[Timer]
+OnCalendar=Mon..Fri *-*-* 18:30:00
+Persistent=true
+RandomizedDelaySec=3m
+
+[Install]
+WantedBy=timers.target

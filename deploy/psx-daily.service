@@ -1,0 +1,12 @@
+[Unit]
+Description=PSX Market Explorer daily baseline runner (backup, corp-action scan, alerts)
+After=network-online.target local-fs.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/rixx/Projects/Personal/PakistanStock
+EnvironmentFile=-/home/rixx/Projects/Personal/PakistanStock/.env
+ExecStart=/home/rixx/Projects/Personal/PakistanStock/.venv/bin/python -m pakistan_stock.scheduler
+StandardOutput=append:/home/rixx/Projects/Personal/PakistanStock/data/psx-daily.log
+StandardError=append:/home/rixx/Projects/Personal/PakistanStock/data/psx-daily.log

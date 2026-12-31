@@ -55,16 +55,115 @@ def ensure_reconciliation_tables(db_path: str | Path = DEFAULT_DB_PATH) -> None:
 
 
 _COL_ALIASES: dict[str, tuple[str, ...]] = {
-    "trade_date": ("date", "trade_date", "tradedate", "settlement_date", "tx_date", "txn_date"),
-    "symbol": ("symbol", "scrip", "ticker", "stock", "company", "security"),
-    "action": ("action", "type", "side", "trade_type", "transaction", "tx_type", "particulars"),
-    "quantity": ("quantity", "qty", "shares", "volume", "units", "balance"),
-    "price": ("price", "rate", "avg_rate", "execution_price", "trade_price"),
-    "gross_amount": ("gross", "gross_amount", "value", "amount", "gross_value"),
-    "fees": ("fees", "fee", "commission", "brokerage", "charges", "cdc_charges", "levies"),
-    "tax": ("tax", "wht", "cgt", "sst", "fed", "withholding"),
-    "net_amount": ("net", "net_amount", "net_value", "total", "cash_impact"),
+    "trade_date": ("date", "trade_date", "tradedate", "settlement_date", "tx_date", "txn_date", "bill_date", "execution_date"),
+    "symbol": ("symbol", "scrip", "scrip_code", "ticker", "stock", "company", "security", "symbol_name"),
+    "action": ("action", "type", "side", "trade_type", "transaction", "tx_type", "particulars", "buy_sell", "bs", "b/s"),
+    "quantity": ("quantity", "qty", "shares", "volume", "units", "balance", "available_qty", "holding_qty", "owned_qty"),
+    "price": ("price", "rate", "avg_rate", "execution_price", "trade_price", "market_rate", "mkt_rate"),
+    "gross_amount": ("gross", "gross_amount", "value", "amount", "gross_value", "trade_value"),
+    "fees": ("fees", "fee", "commission", "brokerage", "charges", "cdc_charges", "levies", "total_charges", "comm"),
+    "tax": ("tax", "wht", "cgt", "sst", "fed", "withholding", "sales_tax", "cvt"),
+    "net_amount": ("net", "net_amount", "net_value", "total", "cash_impact", "bill_amount", "payable_receivable"),
 }
+
+STATEMENT_PRESETS: dict[str, dict[str, Any]] = {
+    "generic": {
+        "label": "Generic CSV (auto-detect)",
+        "source_type": "broker_csv",
+        "headers": ["Date", "Symbol", "Type", "Qty", "Rate", "Commission", "Tax", "Net"],
+        "mapping": {},
+    },
+    "akd": {
+        "label": "AKD TradeCast / AKD Securities",
+        "source_type": "broker_csv",
+        "headers": ["Trade Date", "Scrip", "Buy/Sell", "Qty", "Rate", "Gross Amount", "Commission", "SST", "Net Amount"],
+        "mapping": {
+            "trade_date": "Trade Date",
+            "symbol": "Scrip",
+            "action": "Buy/Sell",
+            "quantity": "Qty",
+            "price": "Rate",
+            "gross_amount": "Gross Amount",
+            "fees": "Commission",
+            "tax": "SST",
+            "net_amount": "Net Amount",
+        },
+    },
+    "ktrade": {
+        "label": "KTrade / KASB Securities",
+        "source_type": "broker_csv",
+        "headers": ["Date", "Ticker", "Side", "Volume", "Price", "Value", "Charges", "Tax", "Total"],
+        "mapping": {
+            "trade_date": "Date",
+            "symbol": "Ticker",
+            "action": "Side",
+            "quantity": "Volume",
+            "price": "Price",
+            "gross_amount": "Value",
+            "fees": "Charges",
+            "tax": "Tax",
+            "net_amount": "Total",
+        },
+    },
+    "arif_habib": {
+        "label": "Arif Habib Limited (AHL)",
+        "source_type": "broker_csv",
+        "headers": ["Settlement Date", "Scrip Code", "Particulars", "Shares", "Avg Rate", "Trade Value", "Brokerage", "FED", "Net Value"],
+        "mapping": {
+            "trade_date": "Settlement Date",
+            "symbol": "Scrip Code",
+            "action": "Particulars",
+            "quantity": "Shares",
+            "price": "Avg Rate",
+            "gross_amount": "Trade Value",
+            "fees": "Brokerage",
+            "tax": "FED",
+            "net_amount": "Net Value",
+        },
+    },
+    "js_global": {
+        "label": "JS Global Capital",
+        "source_type": "broker_csv",
+        "headers": ["Txn Date", "Symbol", "B/S", "Qty", "Rate", "Amount", "Comm", "CVT", "Net Amount"],
+        "mapping": {
+            "trade_date": "Txn Date",
+            "symbol": "Symbol",
+            "action": "B/S",
+            "quantity": "Qty",
+            "price": "Rate",
+            "gross_amount": "Amount",
+            "fees": "Comm",
+            "tax": "CVT",
+            "net_amount": "Net Amount",
+        },
+    },
+    "cdc": {
+        "label": "CDC Sub-Account Holding Statement",
+        "source_type": "cdc_csv",
+        "headers": ["Date", "Symbol", "Security", "Available Qty", "Balance"],
+        "mapping": {
+            "trade_date": "Date",
+            "symbol": "Symbol",
+            "quantity": "Balance",
+        },
+    },
+}
+
+
+def list_statement_presets() -> dict[str, dict[str, Any]]:
+    return STATEMENT_PRESETS
+
+
+def _norm_date(raw: str) -> str:
+    txt = raw.strip()
+    if not txt:
+        return datetime.now(timezone.utc).date().isoformat()
+    for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y", "%Y/%m/%d", "%d-%b-%Y", "%d %b %Y"):
+        try:
+            return datetime.strptime(txt, fmt).date().isoformat()
+        except ValueError:
+            continue
+    return txt
 
 
 def _norm_header(h: str) -> str:
@@ -119,6 +218,7 @@ def import_statement_csv(
     source_type: str,
     filename: str,
     csv_text: str,
+    preset: str = "generic",
     column_mapping: dict[str, str] | None = None,
     notes: str = "",
     db_path: str | Path = DEFAULT_DB_PATH,
@@ -140,15 +240,17 @@ def import_statement_csv(
         raise ValueError("CSV is missing a header row.")
 
     col_map = _detect_columns(headers)
+    preset_cfg = STATEMENT_PRESETS.get(preset.strip().lower())
+    if preset_cfg and preset_cfg.get("mapping"):
+        for canonical, col_name in preset_cfg["mapping"].items():
+            if col_name in headers:
+                col_map[canonical] = col_name
     if column_mapping:
         col_map.update({k: v for k, v in column_mapping.items() if v})
 
     parsed_rows: list[dict[str, Any]] = []
     for raw in reader:
-        t_date = str(raw.get(col_map.get("trade_date", ""), "") or "").strip()
-        if not t_date:
-            # Allow CDC holding snapshots without dates
-            t_date = datetime.now(timezone.utc).date().isoformat()
+        t_date = _norm_date(str(raw.get(col_map.get("trade_date", ""), "") or ""))
         sym_raw = str(raw.get(col_map.get("symbol", ""), "") or "").strip().upper()
         sym = sym_raw or None
         act_raw = str(raw.get(col_map.get("action", ""), "") or "")

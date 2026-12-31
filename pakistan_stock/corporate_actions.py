@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import csv
+import io
 import json
 import math
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -640,3 +643,186 @@ def list_applications(
             params,
         ).fetchall()
     return [dict(r) for r in rows]
+
+
+_RE_PCT = re.compile(r"(\d+(?:\.\d+)?)\s*%")
+_RE_PER_SHARE = re.compile(r"(?:rs\.?|pkr)\s*(\d+(?:\.\d+)?)\s*(?:/|per)\s*(?:share|sh)", re.IGNORECASE)
+_RE_RIGHTS_PRICE = re.compile(r"(?:at|@)\s*(?:rs\.?|pkr)\s*(\d+(?:\.\d+)?)", re.IGNORECASE)
+_RE_ISO_DATE = re.compile(r"\b(\d{4}-\d{2}-\d{2})\b")
+_RE_SPLIT_PAR = re.compile(r"rs\.?\s*(\d+(?:\.\d+)?)\s*(?:to|into)\s*rs\.?\s*(\d+(?:\.\d+)?)", re.IGNORECASE)
+
+
+def parse_corporate_action_from_announcement(
+    *,
+    symbol: str,
+    title: str,
+    body: str = "",
+    published_date: str = "",
+    source: str = "psx_announcement",
+    source_url: str = "",
+    par_value: float = 10.0,
+) -> dict[str, Any] | None:
+    """Best-effort extraction of a corporate action proposal from a PSX notice.
+
+    Always returned with status='detected' so the user must approve before anything
+    touches holdings or adjusted series.
+    """
+    text = f"{title} {body}".strip()
+    low = text.lower()
+    sym = symbol.strip().upper()
+    if not sym or not text:
+        return None
+    dates = _RE_ISO_DATE.findall(text)
+    ex_date = dates[0] if dates else (published_date[:10] if published_date else "")
+    if not ex_date:
+        return None
+
+    base = {
+        "symbol": sym,
+        "ex_date": ex_date,
+        "source": source,
+        "source_url": source_url,
+        "published_date": published_date[:10] if published_date else None,
+        "status": "detected",
+        "notes": title[:240],
+    }
+
+    if any(k in low for k in ("cash dividend", "interim dividend", "final dividend", "dividend")):
+        m_ps = _RE_PER_SHARE.search(text)
+        m_pct = _RE_PCT.search(text)
+        dps: float | None = None
+        if m_ps:
+            dps = float(m_ps.group(1))
+        elif m_pct:
+            dps = round((float(m_pct.group(1)) / 100.0) * par_value, 4)
+        if dps and dps > 0:
+            return {**base, "action_type": "DIVIDEND", "dividend_per_share": dps}
+
+    if "bonus" in low:
+        m_pct = _RE_PCT.search(text)
+        if m_pct and float(m_pct.group(1)) > 0:
+            return {**base, "action_type": "BONUS", "ratio_pct": float(m_pct.group(1))}
+
+    if "right share" in low or "rights issue" in low or "right issue" in low:
+        m_pct = _RE_PCT.search(text)
+        m_price = _RE_RIGHTS_PRICE.search(text)
+        if m_pct and float(m_pct.group(1)) > 0:
+            return {
+                **base,
+                "action_type": "RIGHTS",
+                "ratio_pct": float(m_pct.group(1)),
+                "subscription_price": float(m_price.group(1)) if m_price else par_value,
+            }
+
+    if "sub-division" in low or "subdivision" in low or "stock split" in low:
+        m_par = _RE_SPLIT_PAR.search(text)
+        if m_par:
+            old_par = float(m_par.group(1))
+            new_par = float(m_par.group(2))
+            if old_par > 0 and new_par > 0 and old_par != new_par:
+                return {**base, "action_type": "SPLIT", "ratio_from": 1.0, "ratio_to": old_par / new_par}
+
+    if "book closure" in low:
+        return {
+            **base,
+            "action_type": "BOOK_CLOSURE",
+            "book_closure_from": dates[0] if len(dates) >= 1 else ex_date,
+            "book_closure_to": dates[1] if len(dates) >= 2 else (dates[0] if dates else ex_date),
+        }
+
+    return None
+
+
+def scan_announcements_for_corporate_actions(db_path: str | Path = DEFAULT_DB_PATH) -> dict[str, Any]:
+    """Scan stored announcements and queue new corporate-action candidates as 'detected'."""
+    ensure_corporate_action_tables(db_path)
+    created: list[dict[str, Any]] = []
+    skipped = 0
+    with connect(db_path) as conn:
+        has_ann = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='announcements'"
+        ).fetchone()
+        if not has_ann:
+            return {"detected_count": 0, "skipped_duplicates": 0, "actions": []}
+        ann_rows = conn.execute(
+            "SELECT symbol, title, body, published_date, source, source_url FROM announcements ORDER BY published_date DESC"
+        ).fetchall()
+        existing = {
+            (str(r["symbol"]).upper(), str(r["action_type"]).upper(), str(r["ex_date"]))
+            for r in conn.execute("SELECT symbol, action_type, ex_date FROM corporate_actions").fetchall()
+        }
+
+    for row in ann_rows:
+        parsed = parse_corporate_action_from_announcement(
+            symbol=str(row["symbol"] or ""),
+            title=str(row["title"] or ""),
+            body=str(row["body"] or ""),
+            published_date=str(row["published_date"] or ""),
+            source=str(row["source"] or "psx_announcement"),
+            source_url=str(row["source_url"] or ""),
+        )
+        if not parsed:
+            continue
+        sig = (parsed["symbol"], parsed["action_type"], parsed["ex_date"])
+        if sig in existing:
+            skipped += 1
+            continue
+        try:
+            item = create_corporate_action(**parsed, db_path=db_path)
+            existing.add(sig)
+            created.append(item)
+        except ValueError:
+            skipped += 1
+
+    return {"detected_count": len(created), "skipped_duplicates": skipped, "actions": created}
+
+
+def import_corporate_actions_csv(
+    csv_text: str,
+    *,
+    source: str = "csv_import",
+    status: str = "detected",
+    db_path: str | Path = DEFAULT_DB_PATH,
+) -> dict[str, Any]:
+    """Import corporate actions from CSV (columns: symbol, action_type, ex_date, ...)."""
+    ensure_corporate_action_tables(db_path)
+    reader = csv.DictReader(io.StringIO(csv_text.lstrip("\ufeff")))
+    inserted = 0
+    errors: list[str] = []
+
+    def _f(v: Any) -> float | None:
+        if v is None or str(v).strip() == "":
+            return None
+        try:
+            return float(str(v).replace(",", "").strip())
+        except ValueError:
+            return None
+
+    for idx, raw in enumerate(reader, start=1):
+        try:
+            a_type = str(raw.get("action_type") or "").strip().upper()
+            create_corporate_action(
+                symbol=str(raw.get("symbol") or ""),
+                action_type=a_type,
+                ex_date=str(raw.get("ex_date") or "").strip(),
+                record_date=(str(raw.get("record_date") or "").strip() or None),
+                payment_date=(str(raw.get("payment_date") or "").strip() or None),
+                book_closure_from=(str(raw.get("book_closure_from") or "").strip() or None),
+                book_closure_to=(str(raw.get("book_closure_to") or "").strip() or None),
+                ratio_from=_f(raw.get("ratio_from")) or 1.0,
+                ratio_to=_f(raw.get("ratio_to")) or 1.0,
+                ratio_pct=_f(raw.get("ratio_pct")),
+                subscription_price=_f(raw.get("subscription_price")),
+                dividend_per_share=_f(raw.get("dividend_per_share")),
+                source=str(raw.get("source") or source).strip() or source,
+                source_url=str(raw.get("source_url") or "").strip(),
+                period=str(raw.get("period") or "").strip(),
+                published_date=(str(raw.get("published_date") or "").strip() or None),
+                status=status if status in ("detected", "approved", "ignored") else "detected",
+                notes=str(raw.get("notes") or "").strip(),
+                db_path=db_path,
+            )
+            inserted += 1
+        except Exception as exc:
+            errors.append(f"Row {idx}: {exc}")
+    return {"inserted": inserted, "errors": errors}

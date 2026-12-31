@@ -13,7 +13,8 @@ type OpsTab =
   | 'backtest'
   | 'alerts'
   | 'thesis'
-  | 'context';
+  | 'context'
+  | 'hygiene';
 
 async function jfetch<T = any>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
@@ -39,14 +40,21 @@ export function OpsPage() {
   const [filer, setFiler] = useState(true);
 
   const [backups, setBackups] = useState<any>(null);
+  const [schedulerStatus, setSchedulerStatus] = useState<any>(null);
+  const [schedulerRunning, setSchedulerRunning] = useState(false);
   const [corpActions, setCorpActions] = useState<any[]>([]);
   const [caApps, setCaApps] = useState<any[]>([]);
+  const [caCsvText, setCaCsvText] = useState('symbol,action_type,ex_date,dividend_per_share,ratio_from,ratio_to,ratio_pct,subscription_price\n');
   const [caForm, setCaForm] = useState({ symbol: 'POL', action_type: 'DIVIDEND', ex_date: '2027-03-05', dividend_per_share: '27.5', ratio_from: '1', ratio_to: '1', ratio_pct: '10', subscription_price: '0', source: 'manual', source_url: '' });
   const [taxReport, setTaxReport] = useState<any>(null);
   const [recon, setRecon] = useState<any>(null);
+  const [reconPresets, setReconPresets] = useState<Record<string, any>>({});
+  const [reconPreset, setReconPreset] = useState<string>('generic');
   const [csvText, setCsvText] = useState('Date,Symbol,Type,Qty,Rate,Commission,Tax,Net\n');
   const [csvSource, setCsvSource] = useState<'broker_csv' | 'cdc_csv'>('broker_csv');
   const [fundamentals, setFundamentals] = useState<any>(null);
+  const [fundCoverage, setFundCoverage] = useState<any>(null);
+  const [fundCsvText, setFundCsvText] = useState('');
   const [finForm, setFinForm] = useState({ symbol: 'POL', period: 'FY26', period_type: 'annual', period_end_date: '2026-06-30', published_date: '2026-09-01', sales: '', gross_profit: '', net_profit: '', eps: '', operating_cash_flow: '', total_debt: '', equity: '', shares_outstanding: '', dividend_per_share: '', source: 'manual', source_url: '' });
   const [flagRules, setFlagRules] = useState<any[]>([]);
   const [flagResult, setFlagResult] = useState<any>(null);
@@ -66,6 +74,10 @@ export function OpsPage() {
   const [macro, setMacro] = useState<any>(null);
   const [macroForm, setMacroForm] = useState({ series_key: 'policy_rate', period_date: '2026-12-14', value: '12.0', source: 'SBP', source_url: 'https://www.sbp.org.pk/' });
   const [divCal, setDivCal] = useState<any>(null);
+  const [hygiene, setHygiene] = useState<any>(null);
+  const [benchCode, setBenchCode] = useState('KSE100');
+  const [benchCsv, setBenchCsv] = useState('date,close\n');
+  const [delistForm, setDelistForm] = useState({ symbol: '', delisted_date: '', reason: '' });
 
   const notify = (kind: 'ok' | 'err', text: string) => setMsg({ kind, text });
 
@@ -86,15 +98,34 @@ export function OpsPage() {
 
   const loadTab = async (t: OpsTab) => {
     try {
-      if (t === 'backups') setBackups(await jfetch('/api/backups'));
+      if (t === 'backups') {
+        const [b, s] = await Promise.all([jfetch('/api/backups'), jfetch('/api/scheduler/status')]);
+        setBackups(b);
+        setSchedulerStatus(s);
+      }
       if (t === 'corp_actions') {
         const [a, apps] = await Promise.all([jfetch('/api/corporate-actions'), jfetch('/api/corporate-actions/applications')]);
         setCorpActions(a.actions || []);
         setCaApps(apps.applications || []);
       }
       if (t === 'tax') setTaxReport(await jfetch(`/api/portfolios/${portfolioId}/tax-report?filer=${filer}`));
-      if (t === 'reconcile') setRecon(await jfetch(`/api/portfolios/${portfolioId}/reconcile`));
-      if (t === 'fundamentals') setFundamentals(await jfetch(`/api/fundamentals/${encodeURIComponent(symbol)}`));
+      if (t === 'reconcile') {
+        const [r, p] = await Promise.all([
+          jfetch(`/api/portfolios/${portfolioId}/reconcile`),
+          jfetch('/api/reconcile/presets'),
+        ]);
+        setRecon(r);
+        setReconPresets(p.presets || {});
+      }
+      if (t === 'fundamentals') {
+        const [f, cov] = await Promise.all([
+          jfetch(`/api/fundamentals/${encodeURIComponent(symbol)}`),
+          jfetch('/api/fundamentals/coverage?index_tag=KSE100'),
+        ]);
+        setFundamentals(f);
+        setFundCoverage(cov);
+        if (!fundCsvText && cov?.csv_template) setFundCsvText(cov.csv_template);
+      }
       if (t === 'red_flags') {
         const [r, ev] = await Promise.all([jfetch('/api/red-flags/rules'), jfetch(`/api/red-flags/${encodeURIComponent(symbol)}`)]);
         setFlagRules(r.rules || []);
@@ -125,6 +156,9 @@ export function OpsPage() {
         setMacro(m);
         setDivCal(d);
       }
+      if (t === 'hygiene') {
+        setHygiene(await jfetch('/api/hygiene'));
+      }
     } catch (err) {
       notify('err', err instanceof Error ? err.message : 'Failed to load data');
     }
@@ -146,6 +180,7 @@ export function OpsPage() {
     ['alerts', 'Alerts & Filings'],
     ['thesis', 'Thesis'],
     ['context', 'Valuation & Macro'],
+    ['hygiene', 'Hygiene'],
   ];
 
   return (
@@ -193,63 +228,134 @@ export function OpsPage() {
       </div>
 
       {tab === 'backups' && (
-        <div className={panelCls}>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h2 className="text-[14px] font-semibold">Encrypted SQLite Backups</h2>
-              <p className="text-[12px] text-[var(--ink-muted)]">
-                AES-256-CBC + PBKDF2-SHA256 using SQLite online backup API. Set <code>PSX_BACKUP_PASSPHRASE</code> in <code>.env</code>.
-              </p>
-            </div>
-            <button
-              type="button"
-              className={btnPrimary}
-              onClick={async () => {
-                try {
-                  const res = await jfetch('/api/backups/run', { method: 'POST' });
-                  notify('ok', `Created encrypted backup ${res.backup.filename}`);
-                  await loadTab('backups');
-                } catch (e) { notify('err', e instanceof Error ? e.message : 'Backup failed'); }
-              }}
-            >
-              Run Encrypted Backup
-            </button>
-          </div>
-          {backups && (
-            <div className="text-[13px] space-y-3">
-              <div className="flex flex-wrap gap-4 text-[12px] text-[var(--ink-muted)]">
-                <span>Dir: <code className="text-[var(--ink)]">{backups.backup_dir}</code></span>
-                <span>Passphrase: <strong className="text-[var(--ink)]">{backups.passphrase_configured ? 'configured' : 'not set in .env'}</strong></span>
-                <span>Secondary: <code className="text-[var(--ink)]">{backups.secondary_dir || 'not configured'}</code></span>
+        <div className="space-y-4">
+          <div className={panelCls}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-[14px] font-semibold">Encrypted SQLite Backups</h2>
+                <p className="text-[12px] text-[var(--ink-muted)]">
+                  AES-256-CBC + PBKDF2-SHA256 using SQLite online backup API. Set <code>PSX_BACKUP_PASSPHRASE</code> in <code>.env</code>.
+                </p>
               </div>
+              <button
+                type="button"
+                className={btnPrimary}
+                onClick={async () => {
+                  try {
+                    const res = await jfetch('/api/backups/run', { method: 'POST' });
+                    notify('ok', `Created encrypted backup ${res.backup.filename}`);
+                    await loadTab('backups');
+                  } catch (e) { notify('err', e instanceof Error ? e.message : 'Backup failed'); }
+                }}
+              >
+                Run Encrypted Backup
+              </button>
+            </div>
+            {backups && (
+              <div className="text-[13px] space-y-3">
+                <div className="flex flex-wrap gap-4 text-[12px] text-[var(--ink-muted)]">
+                  <span>Dir: <code className="text-[var(--ink)]">{backups.backup_dir}</code></span>
+                  <span>Passphrase: <strong className="text-[var(--ink)]">{backups.passphrase_configured ? 'configured' : 'not set in .env'}</strong></span>
+                  <span>Secondary: <code className="text-[var(--ink)]">{backups.secondary_dir || 'not configured'}</code></span>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="terminal-table">
+                    <thead>
+                      <tr>
+                        <th className="sticky-col text-left">File</th>
+                        <th className="text-left">Created</th>
+                        <th className="text-right">Size</th>
+                        <th className="text-right">Tables</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(backups.backups || []).length === 0 ? (
+                        <tr><td colSpan={4} className="text-center text-[var(--ink-muted)] py-4">No encrypted backups yet.</td></tr>
+                      ) : (
+                        backups.backups.map((b: any) => (
+                          <tr key={b.filename}>
+                            <td className="sticky-col font-medium tabular-nums">{b.filename}</td>
+                            <td className="tabular-nums text-[var(--ink-muted)]">{b.created_at}</td>
+                            <td className="text-right tabular-nums">{fmtNumber((b.encrypted_size_bytes || 0) / 1024 / 1024, 2)} MB</td>
+                            <td className="text-right tabular-nums text-[var(--ink-muted)]">{Object.keys(b.table_counts || {}).length} tables</td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className={panelCls}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-[14px] font-semibold">Daily Pipeline Runner</h2>
+                <p className="text-[12px] text-[var(--ink-muted)]">
+                  Runs backup → corporate-action scan → survivorship check → alert evaluation &amp; retries. CLI: <code>python -m pakistan_stock.scheduler</code>
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={schedulerRunning}
+                className={btnPrimary}
+                onClick={async () => {
+                  setSchedulerRunning(true);
+                  try {
+                    const res = await jfetch('/api/scheduler/run', {
+                      method: 'POST',
+                      body: JSON.stringify({ run_backup: Boolean(schedulerStatus?.backup_passphrase_configured), deliver_alerts: true }),
+                    });
+                    notify(res.status === 'error' ? 'err' : 'ok', `Pipeline finished with status: ${res.status}`);
+                    await loadTab('backups');
+                  } catch (e) {
+                    notify('err', e instanceof Error ? e.message : 'Pipeline run failed');
+                  } finally {
+                    setSchedulerRunning(false);
+                  }
+                }}
+              >
+                {schedulerRunning ? 'Running…' : 'Run Daily Pipeline Now'}
+              </button>
+            </div>
+            {schedulerStatus && (
               <div className="overflow-x-auto">
                 <table className="terminal-table">
                   <thead>
                     <tr>
-                      <th className="sticky-col text-left">File</th>
-                      <th className="text-left">Created</th>
-                      <th className="text-right">Size</th>
-                      <th className="text-right">Tables</th>
+                      <th className="sticky-col text-left">Started</th>
+                      <th className="text-left">Status</th>
+                      <th className="text-left">Backup</th>
+                      <th className="text-right">CA Detected</th>
+                      <th className="text-right">Delisted Cands</th>
+                      <th className="text-right">Alerts</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {(backups.backups || []).length === 0 ? (
-                      <tr><td colSpan={4} className="text-center text-[var(--ink-muted)] py-4">No encrypted backups yet.</td></tr>
+                    {(schedulerStatus.runs || []).length === 0 ? (
+                      <tr><td colSpan={6} className="text-center text-[var(--ink-muted)] py-4">No scheduled pipeline runs recorded yet.</td></tr>
                     ) : (
-                      backups.backups.map((b: any) => (
-                        <tr key={b.filename}>
-                          <td className="sticky-col font-medium tabular-nums">{b.filename}</td>
-                          <td className="tabular-nums text-[var(--ink-muted)]">{b.created_at}</td>
-                          <td className="text-right tabular-nums">{fmtNumber((b.encrypted_size_bytes || 0) / 1024 / 1024, 2)} MB</td>
-                          <td className="text-right tabular-nums text-[var(--ink-muted)]">{Object.keys(b.table_counts || {}).length} tables</td>
-                        </tr>
-                      ))
+                      schedulerStatus.runs.map((r: any) => {
+                        const steps = r.summary?.steps || {};
+                        const caCount = (steps.corporate_actions?.announcement_detected || 0) + (steps.corporate_actions?.price_jump_detected || 0);
+                        return (
+                          <tr key={r.id} className="tabular-nums">
+                            <td className="sticky-col text-[var(--ink-muted)]">{r.started_at}</td>
+                            <td className="font-semibold uppercase text-[12px]">{r.status}</td>
+                            <td className="text-[12px] text-[var(--ink-muted)]">{steps.backup?.status || '—'}</td>
+                            <td className="text-right">{caCount}</td>
+                            <td className="text-right">{steps.survivorship?.untracked_delisted_candidates ?? '—'}</td>
+                            <td className="text-right">{steps.alerts?.triggered_count ?? '—'}</td>
+                          </tr>
+                        );
+                      })
                     )}
                   </tbody>
                 </table>
               </div>
-            </div>
-          )}
+            )}
+          </div>
         </div>
       )}
 
@@ -258,15 +364,26 @@ export function OpsPage() {
           <div className={panelCls}>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-[14px] font-semibold">Corporate Actions</h2>
-              <button type="button" className={btnSubtle} onClick={async () => {
-                try {
-                  const res = await jfetch('/api/corporate-actions/detect', { method: 'POST' });
-                  notify('ok', `Detected ${res.detected_count} potential raw price jumps for review.`);
-                  await loadTab('corp_actions');
-                } catch (e) { notify('err', e instanceof Error ? e.message : 'Detect failed'); }
-              }}>
-                Scan Price Jumps
-              </button>
+              <div className="flex flex-wrap gap-1.5">
+                <button type="button" className={btnSubtle} onClick={async () => {
+                  try {
+                    const res = await jfetch('/api/corporate-actions/scan-announcements', { method: 'POST' });
+                    notify('ok', `Queued ${res.created_count ?? res.detected_count ?? 0} action(s) from announcements for review.`);
+                    await loadTab('corp_actions');
+                  } catch (e) { notify('err', e instanceof Error ? e.message : 'Announcement scan failed'); }
+                }}>
+                  Scan Announcements
+                </button>
+                <button type="button" className={btnSubtle} onClick={async () => {
+                  try {
+                    const res = await jfetch('/api/corporate-actions/detect', { method: 'POST' });
+                    notify('ok', `Detected ${res.detected_count} potential raw price jumps for review.`);
+                    await loadTab('corp_actions');
+                  } catch (e) { notify('err', e instanceof Error ? e.message : 'Detect failed'); }
+                }}>
+                  Scan Price Jumps
+                </button>
+              </div>
             </div>
             <form className="grid grid-cols-2 sm:grid-cols-6 gap-2" onSubmit={async (e) => {
               e.preventDefault();
@@ -336,6 +453,41 @@ export function OpsPage() {
                 </tbody>
               </table>
             </div>
+          </div>
+
+          <div className={panelCls}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-[13px] font-semibold">Import Corporate Actions CSV (queued for review)</h3>
+              <label className={`${btnSubtle} cursor-pointer`}>
+                Upload .csv
+                <input
+                  type="file"
+                  accept=".csv,text/csv"
+                  className="hidden"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    if (file) setCaCsvText(await file.text());
+                  }}
+                />
+              </label>
+            </div>
+            <textarea rows={3} value={caCsvText} onChange={(e) => setCaCsvText(e.target.value)} className="terminal-input w-full p-2.5 text-[12px] tabular-nums" />
+            <button
+              type="button"
+              className={btnPrimary}
+              onClick={async () => {
+                try {
+                  const res = await jfetch('/api/corporate-actions/import-csv', {
+                    method: 'POST',
+                    body: JSON.stringify({ csv_text: caCsvText, source: 'csv_import', status: 'detected' }),
+                  });
+                  notify('ok', `Imported ${res.inserted ?? 0} action(s) as detected (${res.errors?.length || 0} errors).`);
+                  await loadTab('corp_actions');
+                } catch (e) { notify('err', e instanceof Error ? e.message : 'CSV import failed'); }
+              }}
+            >
+              Import Actions CSV
+            </button>
           </div>
 
           {caApps.length > 0 && (
@@ -435,9 +587,40 @@ export function OpsPage() {
               <option value="broker_csv">Broker Statement CSV</option>
               <option value="cdc_csv">CDC Holding Statement CSV</option>
             </select>
+            <select value={reconPreset} onChange={(e) => setReconPreset(e.target.value)} className={inputCls}>
+              {Object.keys(reconPresets).length > 0 ? (
+                Object.entries(reconPresets).map(([key, meta]: [string, any]) => (
+                  <option key={key} value={key}>{meta.label || key}</option>
+                ))
+              ) : (
+                <>
+                  <option value="generic">Generic CSV</option>
+                  <option value="akd">AKD Securities</option>
+                  <option value="ktrade">KTrade</option>
+                  <option value="arif_habib">Arif Habib</option>
+                  <option value="js_global">JS Global</option>
+                  <option value="cdc">CDC Holdings</option>
+                </>
+              )}
+            </select>
+            <label className={`${btnSubtle} cursor-pointer`}>
+              Upload .csv
+              <input
+                type="file"
+                accept=".csv,text/csv"
+                className="hidden"
+                onChange={async (e) => {
+                  const file = e.target.files?.[0];
+                  if (file) setCsvText(await file.text());
+                }}
+              />
+            </label>
             <button type="button" className={btnPrimary} onClick={async () => {
               try {
-                const res = await jfetch(`/api/portfolios/${portfolioId}/reconcile/import`, { method: 'POST', body: JSON.stringify({ source_type: csvSource, filename: `${csvSource}-${Date.now()}.csv`, csv_text: csvText }) });
+                const res = await jfetch(`/api/portfolios/${portfolioId}/reconcile/import`, {
+                  method: 'POST',
+                  body: JSON.stringify({ source_type: csvSource, preset: reconPreset, filename: `${reconPreset}-${Date.now()}.csv`, csv_text: csvText }),
+                });
                 notify('ok', `Inserted ${res.import_result.inserted_rows}, skipped ${res.import_result.skipped_duplicates} duplicate(s).`);
                 setRecon(res.reconciliation);
               } catch (e) { notify('err', e instanceof Error ? e.message : 'Import failed'); }
@@ -481,7 +664,92 @@ export function OpsPage() {
       )}
 
       {tab === 'fundamentals' && (
-        <div className={panelCls}>
+        <div className="space-y-4">
+          {fundCoverage && (
+            <div className={panelCls}>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-[14px] font-semibold">KSE-100 Fundamentals Coverage</h2>
+                  <p className="text-[12px] text-[var(--ink-muted)] tabular-nums">
+                    {fundCoverage.covered_count} / {fundCoverage.total_universe} covered ({fundCoverage.coverage_pct}%) · Missing values stay blank, never zero.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className={btnSubtle}
+                  onClick={() => {
+                    const blob = new Blob([fundCoverage.csv_template || ''], { type: 'text/csv;charset=utf-8' });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = 'psx-fundamentals-template.csv';
+                    a.click();
+                    URL.revokeObjectURL(url);
+                  }}
+                >
+                  Download CSV Template
+                </button>
+              </div>
+              {(fundCoverage.missing_symbols || []).length > 0 && (
+                <div className="space-y-1.5">
+                  <div className="text-[11px] uppercase tracking-wider text-[var(--ink-muted)]">
+                    Missing KSE-100 Tickers (click to load)
+                  </div>
+                  <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
+                    {fundCoverage.missing_symbols.slice(0, 40).map((sym: string) => (
+                      <button
+                        key={sym}
+                        type="button"
+                        onClick={() => {
+                          setSymbol(sym);
+                          setFinForm({ ...finForm, symbol: sym });
+                        }}
+                        className="terminal-btn h-6 px-2 text-[11px] tabular-nums"
+                      >
+                        {sym}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+              <div className="space-y-2 pt-2 border-t border-[var(--border)]">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[12px] font-semibold">Bulk CSV Import</span>
+                  <label className={`${btnSubtle} cursor-pointer`}>
+                    Upload .csv
+                    <input
+                      type="file"
+                      accept=".csv,text/csv"
+                      className="hidden"
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        if (file) setFundCsvText(await file.text());
+                      }}
+                    />
+                  </label>
+                </div>
+                <textarea rows={3} value={fundCsvText} onChange={(e) => setFundCsvText(e.target.value)} className="terminal-input w-full p-2.5 text-[12px] tabular-nums" />
+                <button
+                  type="button"
+                  className={btnPrimary}
+                  onClick={async () => {
+                    try {
+                      const res = await jfetch('/api/fundamentals/import-csv', {
+                        method: 'POST',
+                        body: JSON.stringify({ csv_text: fundCsvText, source: 'csv_import', source_url: '' }),
+                      });
+                      notify('ok', `Imported ${res.inserted ?? res.saved ?? 0} row(s) (${res.errors?.length || 0} errors).`);
+                      await loadTab('fundamentals');
+                    } catch (e) { notify('err', e instanceof Error ? e.message : 'Fundamentals import failed'); }
+                  }}
+                >
+                  Import Fundamentals CSV
+                </button>
+              </div>
+            </div>
+          )}
+
+          <div className={panelCls}>
           <div className="flex items-center justify-between">
             <h2 className="text-[14px] font-semibold">Versioned Fundamentals ({symbol})</h2>
             <button type="button" className={btnSubtle} onClick={() => void loadTab('fundamentals')}>Load {symbol}</button>
@@ -531,6 +799,7 @@ export function OpsPage() {
           ) : (
             <div className="text-[13px] text-[var(--ink-muted)]">No fundamental filings entered yet for {symbol}.</div>
           )}
+          </div>
         </div>
       )}
 
@@ -835,6 +1104,162 @@ export function OpsPage() {
                   )}
                 </div>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {tab === 'hygiene' && (
+        <div className="space-y-4">
+          <div className={panelCls}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-[14px] font-semibold">Survivorship &amp; Delisted Symbols</h2>
+                <p className="text-[12px] text-[var(--ink-muted)]">
+                  Keep historical price rows for delisted stocks so backtests stay honest. Tracked delisted: <strong>{hygiene?.delisted_count ?? 0}</strong>
+                </p>
+              </div>
+              <button type="button" className={btnSubtle} onClick={() => void loadTab('hygiene')}>Refresh</button>
+            </div>
+            <form
+              className="grid grid-cols-1 sm:grid-cols-4 gap-2"
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!delistForm.symbol.trim()) return;
+                try {
+                  await jfetch('/api/hygiene/delisted', {
+                    method: 'POST',
+                    body: JSON.stringify({
+                      symbol: delistForm.symbol.trim().toUpperCase(),
+                      delisted_date: delistForm.delisted_date || null,
+                      reason: delistForm.reason,
+                    }),
+                  });
+                  setDelistForm({ symbol: '', delisted_date: '', reason: '' });
+                  notify('ok', 'Marked symbol as delisted.');
+                  await loadTab('hygiene');
+                } catch (err) { notify('err', err instanceof Error ? err.message : 'Failed'); }
+              }}
+            >
+              <input value={delistForm.symbol} onChange={(e) => setDelistForm({ ...delistForm, symbol: e.target.value.toUpperCase() })} placeholder="Symbol" className={inputCls} />
+              <input type="date" value={delistForm.delisted_date} onChange={(e) => setDelistForm({ ...delistForm, delisted_date: e.target.value })} className={inputCls} />
+              <input value={delistForm.reason} onChange={(e) => setDelistForm({ ...delistForm, reason: e.target.value })} placeholder="Reason (optional)" className={inputCls} />
+              <button type="submit" className={btnPrimary}>Mark Delisted</button>
+            </form>
+            {(hygiene?.candidates || []).length > 0 && (
+              <div className="space-y-2">
+                <div className="text-[11px] uppercase tracking-wider text-[var(--ink-muted)]">Untracked Delisted Candidates</div>
+                <div className="divide-y divide-[var(--border)] text-[13px]">
+                  {hygiene.candidates.map((c: any) => (
+                    <div key={c.symbol} className="py-1.5 flex items-center justify-between gap-2 tabular-nums">
+                      <span><strong>{c.symbol}</strong> — last price {c.last_seen_date || c.last_date || '—'} ({c.saved_sessions ?? 0} sessions)</span>
+                      <button
+                        type="button"
+                        className={btnSubtle}
+                        onClick={async () => {
+                          await jfetch('/api/hygiene/delisted', {
+                            method: 'POST',
+                            body: JSON.stringify({ symbol: c.symbol, delisted_date: c.last_seen_date || c.last_date || null, reason: 'removed_from_directory' }),
+                          });
+                          notify('ok', `Tracked ${c.symbol} as delisted.`);
+                          await loadTab('hygiene');
+                        }}
+                      >
+                        Mark Delisted
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+            {(hygiene?.delisted || []).length > 0 && (
+              <div className="overflow-x-auto">
+                <table className="terminal-table">
+                  <thead>
+                    <tr>
+                      <th className="sticky-col text-left">Symbol</th>
+                      <th className="text-left">Delisted</th>
+                      <th className="text-left">Reason</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {hygiene.delisted.map((d: any) => (
+                      <tr key={d.symbol} className="tabular-nums">
+                        <td className="sticky-col font-semibold">{d.symbol}</td>
+                        <td className="text-[var(--ink-muted)]">{d.delisted_date || '—'}</td>
+                        <td className="text-[var(--ink-muted)]">{d.reason || '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          <div className={panelCls}>
+            <h2 className="text-[14px] font-semibold">Benchmark Index Series</h2>
+            <p className="text-[12px] text-[var(--ink-muted)]">Import daily closes (CSV columns: <code>date,close</code>) for honest alpha comparisons.</p>
+            <div className="flex flex-wrap items-center gap-2">
+              <select value={benchCode} onChange={(e) => setBenchCode(e.target.value)} className={inputCls}>
+                <option value="KSE100">KSE100</option>
+                <option value="KMI30">KMI30</option>
+                <option value="KSE30">KSE30</option>
+              </select>
+              <label className={`${btnSubtle} cursor-pointer`}>
+                Upload .csv
+                <input
+                  type="file"
+                  accept=".csv,text/csv"
+                  className="hidden"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    if (file) setBenchCsv(await file.text());
+                  }}
+                />
+              </label>
+              <button
+                type="button"
+                className={btnPrimary}
+                onClick={async () => {
+                  try {
+                    const res = await jfetch('/api/hygiene/benchmarks/import', {
+                      method: 'POST',
+                      body: JSON.stringify({ index_code: benchCode, csv_text: benchCsv, source: 'csv_import' }),
+                    });
+                    notify('ok', `Imported ${res.inserted} ${benchCode} rows (${res.errors?.length || 0} errors).`);
+                    await loadTab('hygiene');
+                  } catch (err) { notify('err', err instanceof Error ? err.message : 'Import failed'); }
+                }}
+              >
+                Import Benchmark CSV
+              </button>
+            </div>
+            <textarea rows={3} value={benchCsv} onChange={(e) => setBenchCsv(e.target.value)} className="terminal-input w-full p-2.5 text-[12px] tabular-nums" />
+            <div className="overflow-x-auto">
+              <table className="terminal-table">
+                <thead>
+                  <tr>
+                    <th className="sticky-col text-left">Index</th>
+                    <th className="text-right">Sessions</th>
+                    <th className="text-left">First Date</th>
+                    <th className="text-left">Latest Date</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(hygiene?.benchmarks || []).length === 0 ? (
+                    <tr><td colSpan={4} className="text-center text-[var(--ink-muted)] py-4">No benchmark closes imported yet.</td></tr>
+                  ) : (
+                    hygiene.benchmarks.map((b: any) => (
+                      <tr key={b.index_code} className="tabular-nums">
+                        <td className="sticky-col font-semibold">{b.index_code}</td>
+                        <td className="text-right">{b.sessions}</td>
+                        <td className="text-[var(--ink-muted)]">{b.first_date}</td>
+                        <td className="text-[var(--ink-muted)]">{b.latest_date}</td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
             </div>
           </div>
         </div>

@@ -81,6 +81,19 @@ function TradeTicketModal({
   const [tax, setTax] = useState<string>('0');
   const [taxManual, setTaxManual] = useState<boolean>(false);
   const [notes, setNotes] = useState<string>('');
+  const [stopLoss, setStopLoss] = useState<string>('');
+  const [riskCheck, setRiskCheck] = useState<{
+    symbol: string;
+    sector: string;
+    projected_stock_weight_pct: number;
+    projected_sector_weight_pct: number;
+    avg_volume_30d: number | null;
+    estimated_days_to_exit: number | null;
+    suggested_max_shares_from_stop: number | null;
+    trade_risk_pct: number | null;
+    warnings: string[];
+    blocked: boolean;
+  } | null>(null);
   const [quote, setQuote] = useState<TradingQuoteResponse | null>(null);
   const [quoteLoading, setQuoteLoading] = useState(false);
   const [quoteError, setQuoteError] = useState<string | null>(null);
@@ -119,6 +132,8 @@ function TradeTicketModal({
     setTax('0');
     setTaxManual(false);
     setNotes('');
+    setStopLoss('');
+    setRiskCheck(null);
     setQuote(null);
   }, [open, editingTrade, activePortfolioId, initialSymbol, initialType]);
 
@@ -152,7 +167,39 @@ function TradeTicketModal({
 
   const qtyNum = Number(quantity) || 0;
   const priceNum = Number(price) || 0;
+  const stopLossNum = Number(stopLoss) || 0;
   const gross = isCashMove ? priceNum : qtyNum * priceNum;
+
+  useEffect(() => {
+    if (!open || tradeType !== 'BUY' || !symbol.trim() || qtyNum <= 0 || priceNum <= 0) {
+      setRiskCheck(null);
+      return;
+    }
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await fetch('/api/risk/check', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            portfolio_id: portfolioId,
+            symbol: symbol.trim().toUpperCase(),
+            quantity: qtyNum,
+            price: priceNum,
+            stop_price: stopLossNum > 0 ? stopLossNum : null,
+          }),
+        });
+        if (!res.ok) {
+          setRiskCheck(null);
+          return;
+        }
+        const data = await res.json();
+        setRiskCheck(data);
+      } catch {
+        setRiskCheck(null);
+      }
+    }, 280);
+    return () => window.clearTimeout(timer);
+  }, [open, portfolioId, tradeType, symbol, qtyNum, priceNum, stopLossNum]);
 
   const feeBps = selectedPortfolio?.default_fee_bps ?? 15;
   const whtPct = selectedPortfolio?.default_div_wht_pct ?? 15;
@@ -483,6 +530,54 @@ function TradeTicketModal({
               />
             </div>
           </div>
+
+          {tradeType === 'BUY' && (
+            <div className="space-y-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+                <div>
+                  <label className="block text-[11px] uppercase tracking-wider text-[var(--ink-muted)] mb-1">
+                    Stop-Loss Price (optional, for risk check)
+                  </label>
+                  <input
+                    type="number"
+                    step="any"
+                    min="0"
+                    placeholder="e.g. 640.00"
+                    value={stopLoss}
+                    onChange={(e) => setStopLoss(e.target.value)}
+                    className="terminal-input w-full h-9 px-3 text-[13px] tabular-nums"
+                  />
+                </div>
+                {riskCheck && (
+                  <div className="text-[12px] text-[var(--ink-muted)] tabular-nums space-y-0.5 pb-1">
+                    <div>
+                      Weight: <strong className="text-[var(--ink)]">{fmtNumber(riskCheck.projected_stock_weight_pct, 1)}%</strong> · Sector ({riskCheck.sector}): <strong className="text-[var(--ink)]">{fmtNumber(riskCheck.projected_sector_weight_pct, 1)}%</strong>
+                    </div>
+                    <div>
+                      Exit: <strong className="text-[var(--ink)]">{riskCheck.estimated_days_to_exit !== null ? `${fmtNumber(riskCheck.estimated_days_to_exit, 2)}d` : '—'}</strong>
+                      {riskCheck.trade_risk_pct !== null && (
+                        <> · Stop Risk: <strong className="text-[var(--ink)]">{fmtNumber(riskCheck.trade_risk_pct, 2)}%</strong></>
+                      )}
+                      {riskCheck.suggested_max_shares_from_stop !== null && (
+                        <> (max {riskCheck.suggested_max_shares_from_stop} sh)</>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+              {riskCheck && riskCheck.warnings.length > 0 && (
+                <div className="terminal-panel px-3 py-2 space-y-1 text-[12px]">
+                  {riskCheck.warnings.map((w, i) => (
+                    <div key={i} className="flex items-start gap-2">
+                      <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                      <span>{w}</span>
+                    </div>
+                  ))}
+                  <div className="text-[11px] text-[var(--ink-muted)]">Warning only — does not block logging a real fill.</div>
+                </div>
+              )}
+            </div>
+          )}
 
           <div>
             <label className="block text-[11px] uppercase tracking-wider text-[var(--ink-muted)] mb-1">

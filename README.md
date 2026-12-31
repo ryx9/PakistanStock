@@ -120,6 +120,16 @@ systemctl --user enable --now psx-sync.service
 
 Check status or stop it with `systemctl --user status psx-sync.service` / `systemctl --user stop psx-sync.service`. *(Update paths in the unit file if the repo is cloned outside `/home/rixx/Projects/Personal/PakistanStock`.)*
 
+### Scheduled Daily Maintenance Runner (Backup + Scans + Alerts)
+
+A single daily pipeline (`pakistan_stock/scheduler.py`) runs encrypted SQLite backup → corporate-action scans (announcements & price jumps, queued as `detected`) → survivorship check → alert evaluation & delivery retries, recording each run in `scheduled_runs`:
+
+```bash
+uv run python -m pakistan_stock.scheduler
+```
+
+Optional systemd timer units are included at `deploy/psx-daily.service` and `deploy/psx-daily.timer` (weekday 18:30 post-close). You can also trigger or inspect runs from `/ops` → **Backups**.
+
 ---
 
 ## Configuration & Environment Variables

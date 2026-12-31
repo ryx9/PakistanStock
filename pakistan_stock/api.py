@@ -38,16 +38,29 @@ from pakistan_stock.corporate_actions import (
     detect_potential_splits,
     ensure_corporate_action_tables,
     get_adjusted_prices,
+    import_corporate_actions_csv,
     list_applications,
     list_corporate_actions,
+    scan_announcements_for_corporate_actions,
     undo_corporate_action_application,
     update_corporate_action_status,
 )
 from pakistan_stock.fundamentals import (
     compute_fundamental_metrics,
+    get_fundamentals_coverage,
     import_fundamentals_csv,
     list_financial_statements,
     save_financial_statement,
+)
+from pakistan_stock.hygiene import (
+    get_hygiene_summary,
+    import_benchmark_csv,
+    list_delisted_symbols,
+    mark_symbol_delisted,
+)
+from pakistan_stock.scheduler import (
+    list_scheduled_runs,
+    run_daily_pipeline,
 )
 from pakistan_stock.monitoring import (
     add_announcement,
@@ -78,6 +91,7 @@ from pakistan_stock.red_flags import (
 from pakistan_stock.reconciliation import (
     ensure_reconciliation_tables,
     import_statement_csv,
+    list_statement_presets,
     reconcile_portfolio,
 )
 from pakistan_stock.tax import (
@@ -2579,6 +2593,7 @@ class StatementImportRequest(BaseModel):
     source_type: Literal["broker_csv", "cdc_csv"] = "broker_csv"
     filename: str = "statement.csv"
     csv_text: str
+    preset: str = "generic"
     column_mapping: dict[str, str] | None = None
     notes: str = ""
 
@@ -2743,6 +2758,7 @@ def api_import_statement(
             source_type=payload.source_type,
             filename=payload.filename,
             csv_text=payload.csv_text,
+            preset=payload.preset,
             column_mapping=payload.column_mapping,
             notes=payload.notes,
             db_path=db,
@@ -3241,6 +3257,121 @@ def get_coverage(
         "directory": _frame_records(filtered),
         "debt_tables": {name: _frame_records(df) for name, df in debt_tables.items()},
     }
+
+
+class PreTradeRiskRequest(BaseModel):
+    portfolio_id: int
+    symbol: str
+    quantity: float
+    price: float
+    stop_price: float | None = None
+
+
+class CorpActionCsvRequest(BaseModel):
+    csv_text: str
+    source: str = "csv_import"
+    status: str = "detected"
+
+
+class DelistedCreateRequest(BaseModel):
+    symbol: str
+    name: str = ""
+    sector: str = ""
+    delisted_date: str | None = None
+    reason: str = "manual"
+
+
+class BenchmarkCsvRequest(BaseModel):
+    index_code: str = "KSE100"
+    csv_text: str
+    source: str = "csv_import"
+
+
+class SchedulerRunRequest(BaseModel):
+    run_backup: bool = True
+    deliver_alerts: bool = True
+
+
+@app.post("/api/corporate-actions/scan-announcements")
+def api_scan_announcements_for_ca() -> dict[str, Any]:
+    return scan_announcements_for_corporate_actions(db_path=_db_path())
+
+
+@app.post("/api/corporate-actions/import-csv")
+def api_import_corporate_actions_csv(payload: CorpActionCsvRequest) -> dict[str, Any]:
+    return import_corporate_actions_csv(
+        payload.csv_text, source=payload.source, status=payload.status, db_path=_db_path()
+    )
+
+
+@app.get("/api/reconcile/presets")
+def api_list_reconcile_presets() -> dict[str, Any]:
+    return {"presets": list_statement_presets()}
+
+
+@app.get("/api/fundamentals/coverage")
+def api_fundamentals_coverage(index_tag: str = "KSE100") -> dict[str, Any]:
+    return get_fundamentals_coverage(index_tag=index_tag, db_path=_db_path())
+
+
+@app.post("/api/risk/check")
+def api_check_pre_trade_risk(payload: PreTradeRiskRequest) -> dict[str, Any]:
+    try:
+        return evaluate_pre_trade_risk(
+            payload.portfolio_id,
+            symbol=payload.symbol,
+            quantity=payload.quantity,
+            price=payload.price,
+            stop_price=payload.stop_price,
+            db_path=_db_path(),
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.get("/api/hygiene")
+def api_hygiene_summary() -> dict[str, Any]:
+    db = _db_path()
+    return {**get_hygiene_summary(db_path=db), "delisted": list_delisted_symbols(db_path=db)}
+
+
+@app.post("/api/hygiene/delisted", status_code=201)
+def api_mark_delisted(payload: DelistedCreateRequest) -> dict[str, Any]:
+    try:
+        return {"symbol": mark_symbol_delisted(
+            payload.symbol,
+            name=payload.name,
+            sector=payload.sector,
+            delisted_date=payload.delisted_date,
+            reason=payload.reason,
+            db_path=_db_path(),
+        )}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/hygiene/benchmarks/import")
+def api_import_benchmarks(payload: BenchmarkCsvRequest) -> dict[str, Any]:
+    return import_benchmark_csv(
+        payload.csv_text, index_code=payload.index_code, source=payload.source, db_path=_db_path()
+    )
+
+
+@app.get("/api/scheduler/status")
+def api_scheduler_status(limit: int = 15) -> dict[str, Any]:
+    return {
+        "backup_passphrase_configured": bool(os.getenv("PSX_BACKUP_PASSPHRASE", "").strip()),
+        "runs": list_scheduled_runs(limit=limit, db_path=_db_path()),
+    }
+
+
+@app.post("/api/scheduler/run")
+def api_scheduler_run(payload: SchedulerRunRequest) -> dict[str, Any]:
+    return run_daily_pipeline(
+        db_path=_db_path(),
+        run_backup=payload.run_backup,
+        deliver_alerts=payload.deliver_alerts,
+    )
 
 
 if FRONTEND_DIST.exists():
