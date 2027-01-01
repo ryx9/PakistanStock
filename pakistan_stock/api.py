@@ -122,6 +122,7 @@ from pakistan_stock.database import (
     search_instruments,
     update_portfolio,
 )
+from pakistan_stock.agent import run_psx_agent
 from pakistan_stock.llm import DEFAULT_SYSTEM_PROMPT, GroqAnalyzer
 from pakistan_stock.market_data import PSXDataProvider
 from pakistan_stock.news import (
@@ -642,6 +643,7 @@ class AiAnalyzeRequest(BaseModel):
     end: str | None = None
     model: str | None = None
     messages: list[AiChatMessage] = Field(default_factory=list)
+    agent_mode: bool = True
 
 
 class PortfolioCreateRequest(BaseModel):
@@ -2083,20 +2085,31 @@ def post_ai_analyze(payload: AiAnalyzeRequest) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail="At least one chat message is required.")
 
     context_data, context_label = _build_ai_context(payload)
-    context_json = json.dumps(context_data, separators=(",", ":"), ensure_ascii=False)
-    system_prompt = (
-        f"{DEFAULT_SYSTEM_PROMPT}\n\n"
-        f"Active PSX workspace context ({context_label}):\n"
-        f"{context_json}"
-    )
     chat_messages = [{"role": m.role, "content": m.content} for m in payload.messages]
 
     try:
-        result = GroqAnalyzer().chat(
-            messages=chat_messages,
-            model=payload.model,
-            system_prompt=system_prompt,
-        )
+        if payload.agent_mode:
+            result = run_psx_agent(
+                messages=chat_messages,
+                context_data=context_data,
+                context_label=context_label,
+                db_path=_db_path(),
+                model=payload.model,
+                analyzer=GroqAnalyzer(),
+            )
+        else:
+            context_json = json.dumps(context_data, separators=(",", ":"), ensure_ascii=False)
+            system_prompt = (
+                f"{DEFAULT_SYSTEM_PROMPT}\n\n"
+                f"Active PSX workspace context ({context_label}):\n"
+                f"{context_json}"
+            )
+            result = GroqAnalyzer().chat(
+                messages=chat_messages,
+                model=payload.model,
+                system_prompt=system_prompt,
+            )
+            result["tool_trace"] = []
     except Exception as error:
         raise HTTPException(status_code=502, detail=f"AI analysis failed: {error}") from error
 
@@ -2106,6 +2119,7 @@ def post_ai_analyze(payload: AiAnalyzeRequest) -> dict[str, Any]:
         "answer": result["answer"],
         "model": result["model"],
         "usage": result.get("usage") or {},
+        "tool_trace": result.get("tool_trace") or [],
         "disclaimer": "Descriptive analysis only — not investment advice.",
         "context_summary": context_data,
     }
