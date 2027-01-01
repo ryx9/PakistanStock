@@ -701,7 +701,7 @@ def build_worth_noticing_radar(
 
         if "alert_events" in tables:
             ev_rows = conn.execute(
-                "SELECT rule_type, symbol, message, triggered_at FROM alert_events ORDER BY id DESC LIMIT 6"
+                "SELECT rule_type, symbol, message, created_at FROM alert_events ORDER BY id DESC LIMIT 6"
             ).fetchall()
             for r in ev_rows:
                 sym = str(r["symbol"] or "").upper() or None
@@ -711,7 +711,7 @@ def build_worth_noticing_radar(
                         "severity": "high",
                         "symbol": sym,
                         "title": f"Alert ({r['rule_type']}): {r['message']}",
-                        "detail": f"Triggered {r['triggered_at']}",
+                        "detail": f"Triggered {r['created_at']}",
                         "in_focus": bool(sym and sym in focus),
                     }
                 )

@@ -12,8 +12,8 @@ All data stays locally in SQLite (`data/market.sqlite3` in WAL mode). For a plai
 
 | Route | Workspace | Capabilities |
 | :--- | :--- | :--- |
-| `/` | **Overview** | Benchmark indices (`KSE100`, `ALLSHR`, etc.), breadth filters, cap-weighted vs. median returns, sector heat/metric breakdowns, and daily movers. |
-| `/picks` | **Top Picks** | **100% deterministic (no-AI)** multi-factor investment ranking across 5 strategies (`overall`, `compounders`, `income_value`, `momentum`, `bluechip`), scoring clean equities on 5 pillars (`momentum`, `risk_adjusted`, `value_income`, `liquidity_scale`, `trend`), with Shariah, KSE-100, sector, RSI, and market-cap filters, screening funnel counts, sector leaders, per-pick thesis/reasons/cautions, and one-click **Trade** / **Compare** buttons. |
+| `/` | **Overview** | Benchmark indices (`KSE100`, `ALLSHR`, etc.), **Market Pulse** (**Worth Noticing** radar for volume spikes/circuit locks/setups/pending CAs/filings, live Pakistani financial **PSX News** from Business Recorder/Dawn/Express Tribune with auto-tagged tickers, and **Sector Rotation** RRG quadrants), breadth filters, cap-weighted vs. median returns, sector heat/metric breakdowns, and daily movers. |
+| `/picks` | **Top Picks** | **100% deterministic (no-AI)** PSX rule engine (see [PSX Rules](docs/PSX_RULES.md)) across 5 strategies (`overall`, `compounders`, `income_value`, `momentum`, `bluechip`), using split/bonus-adjusted prices, skip-month momentum (`12-1M` & `6-1M`) + 20D up/down volume, sector-relative valuation, stored ROE & OCF cash-conversion checks (circular-debt guard), PSX red-flag gating, and deterministic **Entry Setups** (`Pullback to Support`, `Base Breakout`, `Value Rebound`, `Extended / Wait`) with entry zone, stop reference, and R:R. |
 | `/trading` | **Paper & Trades** | Complete **paper trading** simulation and separate **actual (live) trade tracker** with weighted-average-cost (WAC) accounting across `BUY`, `SELL`, `DIVIDEND`, `DEPOSIT`, and `WITHDRAW`. Shows net/unrealized/realized/today's P&L, after-exit-fee P&L, dividends (gross & net of WHT), fees/tax drag, win rate, avg win/loss, profit factor, largest gain & loss, unitized NAV equity curve vs. `KSE100`, underwater drawdown, diverging winners/losers chart, sector allocation donut, closed-trade loss ledger, editable trade journal, multiple named books, CSV export, live ticker quote lookup, and paper reset/re-seed. |
 | `/map` | **Market Map** | Interactive treemap sized/colored by market cap, volume percentile, return magnitude, or equal weight across universes and date ranges. |
 | `/sectors`, `/sectors/:sector` | **Sectors** | Sector performance comparison, synthetic equal- and cap-weighted sector indices, benchmark comparisons, and intra-sector correlation matrices. |
@@ -27,7 +27,7 @@ All data stays locally in SQLite (`data/market.sqlite3` in WAL mode). For a plai
 - **Global Range Controls**: `1D`, `5D`, `1M`, `3M`, `6M`, `YTD`, `1Y`, `3Y`, `5Y`, `Max`, and `Custom` dates, with optional **Sync ranges** across workspaces.
 - **Persistent Compare Tray Drawer**: collect stocks and sectors from any workspace (persisted in URL and `localStorage`).
 - **On-Demand Snapshot Refresh**: top-bar **Refresh** queues a fresh PSX screener snapshot through the sync worker if running, or fetches directly if stopped.
-- **Optional Multi-Scope AI Analyst Drawer**: explicitly triggered Q&A (`market`, `sector`, `stock`, or `compare`) powered by Groq — never runs automatically.
+- **Optional Tool-Using AI Research Agent**: explicitly triggered Q&A (`market`, `sector`, `stock`, or `compare`) powered by Groq with **8 live read-only SQLite tools** (deep dive, top picks, sector rotation/macro, portfolio summary, pre-trade risk check, news & radar, custom market screen, dividends & tax) and a visible tool trace — never runs automatically.
 - **Exports**: client-side CSV export on tables/ledgers and high-DPI PNG export on every Apache ECharts chart.
 
 ---
@@ -153,7 +153,7 @@ All endpoints are served by `pakistan_stock/api.py` (interactive OpenAPI docs at
 
 - **Health, Catalog & Refresh**: `GET /api/health`, `GET /api/catalog`, `POST /api/snapshot/refresh`, `GET /api/snapshot/refresh-status`
 - **Market Analytics**: `GET /api/overview`, `GET /api/map`, `GET /api/sectors`, `GET /api/sectors/{sector_name}`, `GET /api/stocks/{symbol}`, `GET /api/compare`, `GET /api/screener`, `GET /api/coverage`
-- **Deterministic Picks**: `GET /api/picks` (`strategy`, `sector`, `shariah_only`, `kse100_only`, `exclude_overbought`, `min_market_cap`)
+- **Deterministic Picks & Market Pulse**: `GET /api/picks`, `GET /api/sector-rotation`, `GET /api/radar`, `GET /api/news`, `POST /api/news/refresh`, `POST /api/news`
 - **Paper & Live Trading**:
   - `GET /api/trading/quote/{symbol}`
   - `GET /api/portfolios`, `POST /api/portfolios`, `GET /api/portfolios/{portfolio_id}`, `PATCH /api/portfolios/{portfolio_id}`, `DELETE /api/portfolios/{portfolio_id}`
