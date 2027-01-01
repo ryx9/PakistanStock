@@ -124,7 +124,7 @@ from pakistan_stock.database import (
 )
 from pakistan_stock.llm import DEFAULT_SYSTEM_PROMPT, GroqAnalyzer
 from pakistan_stock.market_data import PSXDataProvider
-from pakistan_stock.rankings import compute_investment_picks
+from pakistan_stock.rankings import compute_investment_picks, compute_sector_rotation
 from pakistan_stock.reports import build_weighted_index, correlation_matrix
 from pakistan_stock.sync_daemon import (
     acquire_sync_lock,
@@ -2350,6 +2350,11 @@ def get_investment_picks(
         _PICKS_CACHE.clear()
     _PICKS_CACHE[cache_key] = (now, payload)
     return payload
+
+
+@app.get("/api/sector-rotation")
+def get_sector_rotation() -> dict[str, Any]:
+    return compute_sector_rotation(db_path=_db_path())
 
 
 @app.get("/api/trading/quote/{symbol}")

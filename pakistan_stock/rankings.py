@@ -11,11 +11,14 @@ import pandas as pd
 
 from pakistan_stock.database import (
     DEFAULT_DB_PATH,
+    connect,
     load_index_prices,
     load_instruments,
     load_latest_market_snapshot,
     load_prices,
 )
+from pakistan_stock.fundamentals import compute_fundamental_metrics
+from pakistan_stock.red_flags import ensure_red_flag_tables, list_red_flag_rules
 
 _CORP_ACTION_JUMP_THRESHOLD = 0.40
 _RIGHT_OR_PREF_RE = re.compile(
@@ -282,6 +285,170 @@ def _trend_component_score(row: pd.Series) -> float:
     return min(100.0, max(0.0, score))
 
 
+def _sector_pct_rank_series(
+    values: pd.Series,
+    sectors: pd.Series,
+    *,
+    higher_is_better: bool = True,
+    missing_fill: float = 45.0,
+) -> np.ndarray:
+    """Blend 50% sector-relative percentile rank with 50% market-wide rank (fixes bank P/E skew)."""
+    global_rank = _pct_rank_series(values, higher_is_better=higher_is_better, missing_fill=missing_fill)
+    num = pd.to_numeric(values, errors="coerce")
+    out = global_rank.copy()
+    for _, idxs in sectors.groupby(sectors).groups.items():
+        sub = num.loc[idxs]
+        if sub.notna().sum() < 3:
+            continue
+        sec_r = sub.rank(pct=True, ascending=higher_is_better) * 100.0
+        for i in idxs:
+            pos = values.index.get_loc(i)
+            val = sec_r.loc[i]
+            if pd.notna(val):
+                out[pos] = 0.50 * float(val) + 0.50 * float(global_rank[pos])
+    return np.clip(out, 0.0, 100.0)
+
+
+def _bulk_load_psx_overlays(
+    db_path: str | Path, symbols: list[str]
+) -> tuple[dict[str, list[dict[str, Any]]], dict[str, dict[str, Any]], dict[str, list[dict[str, Any]]], dict[str, dict[str, Any]]]:
+    """Bulk-load approved split/bonus actions, red-flag rules, announcements, and latest fundamentals."""
+    split_map: dict[str, list[dict[str, Any]]] = {}
+    ann_map: dict[str, list[dict[str, Any]]] = {}
+    fund_map: dict[str, dict[str, Any]] = {}
+    rules_map: dict[str, dict[str, Any]] = {}
+
+    try:
+        ensure_red_flag_tables(db_path)
+        rules_map = {r["flag_key"]: r for r in list_red_flag_rules(db_path)}
+    except Exception:
+        rules_map = {}
+
+    with connect(db_path) as conn:
+        tables = {
+            str(r[0])
+            for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+        }
+        if "corporate_actions" in tables:
+            ca_rows = conn.execute(
+                """
+                SELECT UPPER(symbol) AS symbol, ex_date, action_type, ratio_from, ratio_to
+                FROM corporate_actions
+                WHERE action_type IN ('SPLIT', 'BONUS')
+                  AND status IN ('approved', 'applied')
+                ORDER BY ex_date ASC, id ASC
+                """
+            ).fetchall()
+            for r in ca_rows:
+                split_map.setdefault(str(r["symbol"]), []).append(dict(r))
+
+        if "announcements" in tables:
+            ann_rows = conn.execute(
+                """
+                SELECT UPPER(symbol) AS symbol, category, title, published_date
+                FROM announcements
+                ORDER BY published_date DESC, id DESC
+                """
+            ).fetchall()
+            for r in ann_rows:
+                lst = ann_map.setdefault(str(r["symbol"]), [])
+                if len(lst) < 25:
+                    lst.append(dict(r))
+
+        if "financial_statements" in tables:
+            fin_syms = {
+                str(r[0])
+                for r in conn.execute("SELECT DISTINCT UPPER(symbol) FROM financial_statements").fetchall()
+            }
+            target_syms = fin_syms.intersection({s.upper() for s in symbols})
+            for sym in target_syms:
+                try:
+                    m = compute_fundamental_metrics(sym, db_path=db_path)
+                    if m.get("has_data"):
+                        fund_map[sym] = m
+                except Exception:
+                    continue
+
+    return split_map, rules_map, ann_map, fund_map
+
+
+def _classify_entry_setup(row: dict[str, Any]) -> dict[str, Any]:
+    """Deterministic PSX entry setup classifier + actionable reference levels."""
+    price = _finite(row.get("price"))
+    sma20 = _finite(row.get("sma_20"))
+    sma50 = _finite(row.get("sma_50"))
+    sma200 = _finite(row.get("sma_200"))
+    rsi = _finite(row.get("rsi_14"))
+    dist_high = _finite(row.get("distance_from_high_pct"))
+    high_52w = _finite(row.get("52w_high"))
+    atr14 = _finite(row.get("atr_14"))
+    swing_low = _finite(row.get("swing_low_20d"))
+    ud_vol = _finite(row.get("up_down_vol_ratio_20d"))
+    vol_trend = _finite(row.get("volume_trend_ratio"))
+    val_score = _finite(row.get("value_income_score")) or 50.0
+
+    dist_sma20_pct = ((price / sma20) - 1.0) * 100.0 if (price and sma20 and sma20 > 0) else None
+    dist_sma50_pct = ((price / sma50) - 1.0) * 100.0 if (price and sma50 and sma50 > 0) else None
+
+    uptrend = bool(price and sma50 and sma200 and price > sma50 and sma50 >= sma200 * 0.98)
+    setup = "Constructive"
+    if (rsi is not None and rsi >= 72.0) or (dist_sma20_pct is not None and dist_sma20_pct > 8.5):
+        setup = "Extended / Wait"
+    elif (
+        uptrend
+        and (rsi is not None and 38.0 <= rsi <= 62.0)
+        and (
+            (dist_sma20_pct is not None and -3.0 <= dist_sma20_pct <= 4.5)
+            or (dist_sma50_pct is not None and -2.5 <= dist_sma50_pct <= 4.5)
+        )
+    ):
+        setup = "Pullback to Support"
+    elif (
+        price
+        and sma20
+        and sma50
+        and price >= sma20 >= sma50 * 0.98
+        and dist_high is not None
+        and dist_high >= -10.0
+        and (rsi is None or 50.0 <= rsi < 72.0)
+        and ((ud_vol is not None and ud_vol >= 1.20) or (vol_trend is not None and vol_trend >= 1.15))
+    ):
+        setup = "Base Breakout"
+    elif val_score >= 65.0 and price and sma200 and price >= sma200 * 0.96 and (rsi is not None and rsi <= 48.0):
+        setup = "Value Rebound"
+    elif (price and sma200 and price < sma200 * 0.95) or (rsi is not None and rsi < 34.0):
+        setup = "Weak / Below Trend"
+
+    entry_low = entry_high = stop_ref = target_ref = rr = None
+    if price and price > 0:
+        anchor = sma20 if (sma20 and sma20 > 0 and sma20 < price) else price * 0.97
+        if setup == "Extended / Wait" and sma20 and sma20 > 0:
+            entry_low = round(sma20 * 0.99, 2)
+            entry_high = round(sma20 * 1.02, 2)
+        else:
+            entry_low = round(min(price, anchor * 0.99), 2)
+            entry_high = round(price * 1.015, 2)
+
+        atr_stop = (price - 2.0 * atr14) if (atr14 and atr14 > 0) else (price * 0.92)
+        candidates_stop = [x for x in (swing_low, atr_stop) if x is not None and 0 < x < price * 0.985]
+        stop_ref = round(max(candidates_stop) if candidates_stop else price * 0.92, 2)
+
+        target_ref = round(max(high_52w or 0.0, price * 1.15), 2)
+        risk = price - stop_ref
+        reward = target_ref - price
+        if risk > 0 and reward > 0:
+            rr = round(reward / risk, 2)
+
+    return {
+        "entry_setup": setup,
+        "entry_zone_low": entry_low,
+        "entry_zone_high": entry_high,
+        "stop_loss_ref": stop_ref,
+        "target_ref": target_ref,
+        "reward_to_risk": rr,
+    }
+
+
 def _tier_for_score(score: float) -> str:
     if score >= 74.0:
         return "High Conviction"
@@ -364,8 +531,25 @@ def _build_opinionated_rationale(row: dict[str, Any]) -> tuple[str, list[str], l
 
     if dist_high is not None and dist_high <= -25.0:
         cautions.append(f"Trading {abs(dist_high):.1f}% below 52W high — overhead supply remains.")
-    elif turnover is not None and turnover < 3_000_000:
+    if turnover is not None and turnover < 3_000_000:
         cautions.append("Moderate daily turnover — use limit orders rather than market sweeps.")
+
+    fund_cc = _finite(row.get("cash_conversion_pct"))
+    fund_roe = _finite(row.get("roe_pct"))
+    if fund_roe is not None and fund_roe >= 18.0:
+        reasons.append(f"Strong business quality: {fund_roe:.1f}% ROE from saved filings.")
+    if fund_cc is not None and not row.get("is_financial_firm"):
+        if fund_cc >= 80.0:
+            reasons.append(f"Clean cash conversion ({fund_cc:.0f}% OCF/Net Profit — low circular-debt risk).")
+        elif fund_cc < 45.0:
+            cautions.insert(0, f"Low cash conversion ({fund_cc:.0f}% OCF/Net Profit) — watch receivables/circular-debt drag.")
+
+    ud_vol = _finite(row.get("up_down_vol_ratio_20d"))
+    if ud_vol is not None and ud_vol >= 1.35 and len(reasons) < 3:
+        reasons.append(f"Institutional accumulation: 20D up/down volume ratio at {ud_vol:.2f}x.")
+
+    for rf in (row.get("red_flags") or []):
+        cautions.insert(0, f"Red flag ({rf.get('label')}): {rf.get('evidence')}")
 
     if not cautions:
         cautions.append("Monitor sector rotation and upcoming quarterly payout announcements.")
@@ -510,6 +694,7 @@ def compute_investment_picks(
 
     candidate_symbols = candidates["symbol"].tolist()
     prices = load_prices(candidate_symbols, start_iso, end_iso, db_path=db_path)
+    split_map, rules_map, ann_map, fund_map = _bulk_load_psx_overlays(db_path, candidate_symbols)
 
     max_sessions = 0
     if not prices.empty:
@@ -517,9 +702,11 @@ def compute_investment_picks(
     min_required_sessions = 60 if max_sessions >= 120 else min(15, max(5, max_sessions // 2))
 
     snap_price_map = candidates.set_index("symbol")["price"].to_dict()
+    snap_ff_map = candidates.set_index("symbol")["free_float"].to_dict()
     metrics_rows: list[dict[str, Any]] = []
     excluded_corp_action = 0
     excluded_insufficient_history = 0
+    excluded_red_flags = 0
 
     if not prices.empty:
         prices = prices.sort_values(["symbol", "date"], kind="mergesort")
@@ -569,10 +756,32 @@ def compute_investment_picks(
 
         d_ns = date_ns_arr[lo:hi]
         yms = ym_arr[lo:hi]
-        c = close_arr[lo:hi]
-        h = high_arr[lo:hi]
-        l_ = low_arr[lo:hi]
-        v = vol_arr[lo:hi]
+        c = close_arr[lo:hi].copy()
+        h = high_arr[lo:hi].copy()
+        l_ = low_arr[lo:hi].copy()
+        v = vol_arr[lo:hi].copy()
+
+        # Apply approved/applied split & bonus adjustments backward so real compounders are NOT dropped
+        ca_events = split_map.get(sym)
+        is_adjusted = False
+        if ca_events:
+            for ev in ca_events:
+                ex_str = str(ev.get("ex_date") or "").replace("-", "")
+                if len(ex_str) != 8 or not ex_str.isdigit():
+                    continue
+                ex_ymd = int(ex_str)
+                r_from = float(ev.get("ratio_from") or 1.0)
+                r_to = float(ev.get("ratio_to") or 1.0)
+                factor = (r_to / r_from) if r_from > 0 else 1.0
+                if factor <= 0 or abs(factor - 1.0) < 1e-12:
+                    continue
+                mask = d_ns < ex_ymd
+                if np.any(mask):
+                    c[mask] = c[mask] / factor
+                    h[mask] = h[mask] / factor
+                    l_[mask] = l_[mask] / factor
+                    v[mask] = v[mask] * factor
+                    is_adjusted = True
 
         rets = np.diff(c) / c[:-1]
         max_jump = float(np.max(np.abs(rets))) if len(rets) > 0 else 0.0
@@ -580,11 +789,110 @@ def compute_investment_picks(
             excluded_corp_action += 1
             continue
 
+        # PSX Red-Flag evaluation (bulk, deterministic)
+        sym_flags: list[dict[str, Any]] = []
+        sym_excluded = False
+
+        def _check_flag(key: str, cond: bool, evidence: str, val: Any) -> None:
+            nonlocal sym_excluded
+            rule = rules_map.get(key)
+            if not cond or not rule or rule.get("action") == "off":
+                return
+            action = str(rule.get("action") or "warn")
+            if action == "exclude":
+                sym_excluded = True
+            sym_flags.append({"flag_key": key, "label": rule.get("label", key), "action": action, "value": val, "evidence": evidence})
+
+        # 1) Upper-lock count in last 20 sessions (PSX Reg 19.3: 10% cap, check >=7.2% matching red_flags.py)
+        tail_rets = rets[-20:] if len(rets) >= 1 else np.array([], dtype=np.float64)
+        upper_locks_20d = int(np.sum(tail_rets >= 0.072))
+        ul_rule = rules_map.get("repeated_upper_locks")
+        if ul_rule:
+            _check_flag(
+                "repeated_upper_locks",
+                upper_locks_20d >= int(ul_rule["threshold"]),
+                f"{upper_locks_20d} sessions >= +7.2% in last 20 trading days.",
+                upper_locks_20d,
+            )
+
+        # 2) Low free float (PSX operator-trap guard)
+        ff_val = _finite(snap_ff_map.get(sym))
+        ff_rule = rules_map.get("low_free_float")
+        if ff_rule and ff_val is not None and is_large_real_board:
+            _check_flag(
+                "low_free_float",
+                ff_val < float(ff_rule["threshold"]),
+                f"Free float {ff_val:,.0f} shares < {float(ff_rule['threshold']):,.0f}.",
+                ff_val,
+            )
+
+        # 3) Announcement-based flags (insider selling, auditor qualification, unusual movement)
+        insider_buys = 0
+        insider_sells = 0
+        for ann in ann_map.get(sym, []):
+            tlow = str(ann.get("title") or "").lower()
+            cat = str(ann.get("category") or "").lower()
+            if cat == "insider_trade" or "insider" in tlow or "director" in tlow or "5.6.4" in tlow:
+                if any(k in tlow for k in ("sell", "sold", "disposal", "sale")):
+                    insider_sells += 1
+                elif any(k in tlow for k in ("buy", "bought", "purchase", "acquired")):
+                    insider_buys += 1
+            if any(k in tlow for k in ("qualified opinion", "adverse opinion", "disclaimer of opinion", "going concern")):
+                _check_flag("auditor_qualification", True, f"Filing ({ann.get('published_date')}): {ann.get('title')}", ann.get("published_date"))
+            if "unusual movement" in tlow or "price/volume movement" in tlow:
+                _check_flag("unusual_movement", True, f"PSX notice ({ann.get('published_date')}): {ann.get('title')}", ann.get("published_date"))
+        ins_rule = rules_map.get("insider_selling")
+        if ins_rule and insider_sells >= int(ins_rule["threshold"]):
+            _check_flag("insider_selling", True, f"{insider_sells} insider sell disclosure(s) on record.", insider_sells)
+
+        # 4) Fundamentals quality & fundamental red flags (when filings exist)
+        f_info = fund_map.get(sym)
+        roe_pct = cash_conv_pct = debt_to_eq = fund_quality_score = None
+        is_fin_firm = False
+        if f_info and f_info.get("has_data"):
+            fm = f_info.get("metrics") or {}
+            is_fin_firm = bool(f_info.get("is_financial_firm"))
+            roe_pct = _finite(fm.get("roe_pct"))
+            cash_conv_pct = _finite(fm.get("cash_conversion_pct"))
+            debt_to_eq = _finite(fm.get("leverage_debt_to_equity"))
+            pb_val = _finite(fm.get("pb_ratio"))
+            cons_years = int(fm.get("profitable_years_count") or 0)
+            loss_years = int(fm.get("loss_years_count") or 0)
+
+            rl_rule = rules_map.get("repeated_losses")
+            if rl_rule and loss_years >= int(rl_rule["threshold"]):
+                _check_flag("repeated_losses", True, f"{loss_years} loss-making periods in saved filings.", loss_years)
+            pb_rule = rules_map.get("extreme_pb")
+            if pb_rule and pb_val is not None and pb_val > float(pb_rule["threshold"]):
+                _check_flag("extreme_pb", True, f"P/B {pb_val:.2f}x > {float(pb_rule['threshold']):.1f}x.", pb_val)
+
+            # Compute deterministic Fundamental Quality score (0-100) only from real filed numbers
+            fq_parts: list[float] = []
+            if roe_pct is not None:
+                fq_parts.append(float(np.clip(35.0 + roe_pct * 2.5, 0.0, 100.0)))
+            if not is_fin_firm and cash_conv_pct is not None:
+                # Circular debt reality check: OCF / Net Profit
+                fq_parts.append(float(np.clip(cash_conv_pct * 0.9, 0.0, 100.0)))
+            if not is_fin_firm and debt_to_eq is not None:
+                fq_parts.append(float(np.clip(95.0 - debt_to_eq * 30.0, 10.0, 100.0)))
+            if cons_years + loss_years > 0:
+                fq_parts.append(100.0 * (cons_years / (cons_years + loss_years)))
+            if fq_parts:
+                fund_quality_score = round(sum(fq_parts) / len(fq_parts), 1)
+
+        if sym_excluded:
+            excluded_red_flags += 1
+            continue
+
         live_p = _finite(snap_price_map.get(sym))
         r_1m = _array_return_since(d_ns, c, c1m_ns, live_price=live_p, snap_date_ns=snap_ns)
         r_3m = _array_return_since(d_ns, c, c3m_ns, live_price=live_p, snap_date_ns=snap_ns)
         r_6m = _array_return_since(d_ns, c, c6m_ns, live_price=live_p, snap_date_ns=snap_ns)
         r_1y = _array_return_since(d_ns, c, c1y_ns, live_price=live_p, snap_date_ns=snap_ns)
+
+        # Skip-month momentum (12-1M and 6-1M) avoids chasing parabolic 1-month spikes
+        r_12_1m = (((1.0 + r_1y / 100.0) / (1.0 + r_1m / 100.0)) - 1.0) * 100.0 if (r_1y is not None and r_1m is not None and r_1m > -95.0) else r_1y
+        r_6_1m = (((1.0 + r_6m / 100.0) / (1.0 + r_1m / 100.0)) - 1.0) * 100.0 if (r_6m is not None and r_1m is not None and r_1m > -95.0) else r_6m
 
         span_ret = (float(c[-1]) / float(c[0]) - 1.0) * 100.0 if c[0] > 0 else 0.0
         effective_1y = r_1y if r_1y is not None else span_ret
@@ -624,6 +932,25 @@ def compute_investment_picks(
         vol60 = float(np.mean(v[-60:])) if n >= 40 else vol20
         vol_trend = (vol20 / vol60) if vol60 > 0 else None
 
+        # 20D Up/Down Volume Ratio (institutional accumulation signal)
+        if n >= 5:
+            win = min(20, n - 1)
+            r_win = rets[-win:]
+            v_win = v[-win:]
+            up_v = float(np.sum(v_win[r_win > 0]))
+            dn_v = float(np.sum(v_win[r_win < 0]))
+            up_down_vol = round(up_v / dn_v, 2) if dn_v > 0 else (2.5 if up_v > 0 else None)
+        else:
+            up_down_vol = None
+
+        # 14D ATR & 20D Swing Low for entry/stop levels
+        if n >= 2:
+            tr = np.maximum(h[1:] - l_[1:], np.maximum(np.abs(h[1:] - c[:-1]), np.abs(l_[1:] - c[:-1])))
+            atr_14 = float(np.mean(tr[-min(14, len(tr)):]))
+        else:
+            atr_14 = None
+        swing_low_20d = float(np.min(l_[-min(20, n):])) if n >= 1 else None
+
         sma_20 = float(np.mean(c[-min(n, 20):]))
         sma_50 = float(np.mean(c[-min(n, 50):]))
         sma_200 = float(np.mean(c[-min(n, 200):]))
@@ -646,6 +973,8 @@ def compute_investment_picks(
                 "ret_3m_pct": r_3m,
                 "ret_6m_pct": r_6m,
                 "ret_1y_pct": effective_1y,
+                "ret_12_1m_pct": r_12_1m,
+                "ret_6_1m_pct": r_6_1m,
                 "alpha_3m_pct": (r_3m - kse_3m) if (r_3m is not None and kse_3m is not None) else None,
                 "alpha_1y_pct": (effective_1y - kse_1y) if (effective_1y is not None and kse_1y is not None) else None,
                 "volatility_1y_pct": vol_1y,
@@ -654,6 +983,19 @@ def compute_investment_picks(
                 "max_drawdown_1y_pct": max_dd_1y,
                 "positive_months_ratio": pos_months_ratio,
                 "volume_trend_ratio": vol_trend,
+                "up_down_vol_ratio_20d": up_down_vol,
+                "atr_14": atr_14,
+                "swing_low_20d": swing_low_20d,
+                "upper_locks_20d": upper_locks_20d,
+                "is_split_adjusted": is_adjusted,
+                "insider_buys_count": insider_buys,
+                "red_flags": sym_flags,
+                "red_flag_warn_count": sum(1 for f in sym_flags if f.get("action") == "warn"),
+                "roe_pct": roe_pct,
+                "cash_conversion_pct": cash_conv_pct,
+                "debt_to_equity": debt_to_eq,
+                "is_financial_firm": is_fin_firm,
+                "fundamental_quality_score": fund_quality_score,
                 "52w_high": high_252,
                 "52w_low": low_252,
                 "distance_from_high_pct": dist_high,
@@ -683,6 +1025,7 @@ def compute_investment_picks(
                 "excluded_penny_or_illiquid": int((is_penny_or_zero | is_illiquid).sum()),
                 "excluded_insufficient_history": excluded_insufficient_history,
                 "excluded_corp_action": excluded_corp_action,
+                "excluded_red_flags": excluded_red_flags,
                 "qualified_count": 0,
             },
         }
@@ -695,12 +1038,13 @@ def compute_investment_picks(
     df["is_kse100"] = ["KSE100" in t for t in tags_list]
     df["is_shariah"] = [bool(t & {"KMI30", "KMIALLSHR", "MII30"}) for t in tags_list]
 
-    # --- Pillar 1: Momentum & Alpha (0-100) ---
-    r1y_score = _pct_rank_series(df["ret_1y_pct"], higher_is_better=True, missing_fill=40.0)
-    r6m_score = _pct_rank_series(df["ret_6m_pct"], higher_is_better=True, missing_fill=40.0)
+    # --- Pillar 1: Momentum & Alpha (0-100) — uses skip-month 12-1M & 6-1M + accumulation ---
+    r12_1_score = _pct_rank_series(df["ret_12_1m_pct"], higher_is_better=True, missing_fill=40.0)
+    r6_1_score = _pct_rank_series(df["ret_6_1m_pct"], higher_is_better=True, missing_fill=40.0)
     r3m_score = _pct_rank_series(df["ret_3m_pct"], higher_is_better=True, missing_fill=40.0)
     pm_score = _pct_rank_series(df["positive_months_ratio"], higher_is_better=True, missing_fill=45.0)
-    mom = 0.35 * r1y_score + 0.30 * r6m_score + 0.20 * r3m_score + 0.15 * pm_score
+    ud_score = _pct_rank_series(df["up_down_vol_ratio_20d"], higher_is_better=True, missing_fill=50.0)
+    mom = 0.32 * r12_1_score + 0.25 * r6_1_score + 0.18 * r3m_score + 0.15 * pm_score + 0.10 * ud_score
     all_pos = (
         (pd.to_numeric(df["ret_1m_pct"], errors="coerce").fillna(-1) > 0)
         & (pd.to_numeric(df["ret_3m_pct"], errors="coerce").fillna(-1) > 0)
@@ -721,20 +1065,23 @@ def compute_investment_picks(
     vol_s = _pct_rank_series(df["volatility_1y_pct"], higher_is_better=False, missing_fill=45.0)
     df["risk_score"] = np.round((0.40 * sharpe_s + 0.25 * sortino_s + 0.20 * dd_s + 0.15 * vol_s).clip(0.0, 100.0), 1)
 
-    # --- Pillar 3: Valuation & Shareholder Income (0-100) ---
+    # --- Pillar 3: Sector-Relative Valuation, Income & Business Quality (0-100) ---
     pe_raw = pd.to_numeric(df["pe_ratio"], errors="coerce")
     valid_pe = pe_raw.notna() & (pe_raw > 0) & (pe_raw <= 100.0)
     eff_ey = pd.Series(np.nan, index=df.index, dtype=float)
     eff_ey.loc[valid_pe] = 100.0 / pe_raw.loc[valid_pe].clip(lower=3.0)
-    pe_score = _pct_rank_series(eff_ey, higher_is_better=True, missing_fill=25.0)
+    pe_score = _sector_pct_rank_series(eff_ey, df["sector_name"], higher_is_better=True, missing_fill=25.0)
     pe_score = np.where(pe_raw.notna() & (pe_raw <= 0), 18.0, pe_score)
 
     dy_raw = pd.to_numeric(df["dividend_yield"], errors="coerce").fillna(0.0).clip(lower=0.0, upper=25.0)
     pos_dy = dy_raw.where(dy_raw > 0, np.nan)
-    dy_rank = _pct_rank_series(pos_dy, higher_is_better=True, missing_fill=20.0)
+    dy_rank = _sector_pct_rank_series(pos_dy, df["sector_name"], higher_is_better=True, missing_fill=20.0)
     dy_score = np.where(dy_raw > 0, 42.0 + 0.58 * dy_rank, 18.0)
 
     val_inc = 0.50 * pe_score + 0.50 * dy_score + np.where(valid_pe & (dy_raw >= 3.0), 5.0, 0.0)
+    # Blend in real Fundamental Quality (ROE + OCF cash conversion + leverage) when filings are stored
+    fq_num = pd.to_numeric(df["fundamental_quality_score"], errors="coerce")
+    val_inc = np.where(fq_num.notna(), 0.70 * val_inc + 0.30 * fq_num.fillna(50.0), val_inc)
     df["value_income_score"] = np.round(np.clip(val_inc, 0.0, 100.0), 1)
 
     # --- Pillar 4: Scale & Institutional Liquidity (0-100) ---
@@ -775,6 +1122,12 @@ def compute_investment_picks(
                 & (frame["price"].fillna(0.0) < pd.to_numeric(frame["sma_200"], errors="coerce").fillna(0.0))
             )
             raw = raw - np.where(below_200, 6.0, 0.0)
+        # Transparent PSX red-flag warning penalty (-4 per active warn flag, capped at -12)
+        rf_warns = pd.to_numeric(frame["red_flag_warn_count"], errors="coerce").fillna(0.0)
+        raw = raw - np.minimum(12.0, rf_warns * 4.0)
+        # Modest boost for director/sponsor open-market buying (PSX Reg 5.6.4)
+        ins_buys = pd.to_numeric(frame["insider_buys_count"], errors="coerce").fillna(0.0)
+        raw = raw + np.where(ins_buys > 0, 2.5, 0.0)
         return np.round(np.clip(raw, 0.0, 100.0), 1)
 
     for pid in STRATEGY_PROFILES:
@@ -832,6 +1185,7 @@ def compute_investment_picks(
     picks: list[dict[str, Any]] = []
     for raw_row in filtered.to_dict("records"):
         headline, reasons, cautions = _build_opinionated_rationale(raw_row)
+        setup_info = _classify_entry_setup(raw_row)
         score = float(raw_row["conviction_score"])
         picks.append(
             {
@@ -848,6 +1202,14 @@ def compute_investment_picks(
                 "value_income_score": _round_or_none(raw_row.get("value_income_score"), 1),
                 "liquidity_scale_score": _round_or_none(raw_row.get("liquidity_scale_score"), 1),
                 "trend_score": _round_or_none(raw_row.get("trend_score"), 1),
+                "fundamental_quality_score": _round_or_none(raw_row.get("fundamental_quality_score"), 1),
+                "roe_pct": _round_or_none(raw_row.get("roe_pct"), 1),
+                "cash_conversion_pct": _round_or_none(raw_row.get("cash_conversion_pct"), 1),
+                "is_split_adjusted": bool(raw_row.get("is_split_adjusted")),
+                "up_down_vol_ratio_20d": _round_or_none(raw_row.get("up_down_vol_ratio_20d"), 2),
+                "upper_locks_20d": int(raw_row.get("upper_locks_20d") or 0),
+                "red_flags": raw_row.get("red_flags") or [],
+                **setup_info,
                 "ret_1m_pct": _round_or_none(raw_row.get("ret_1m_pct"), 2),
                 "ret_3m_pct": _round_or_none(raw_row.get("ret_3m_pct"), 2),
                 "ret_6m_pct": _round_or_none(raw_row.get("ret_6m_pct"), 2),
@@ -919,17 +1281,125 @@ def compute_investment_picks(
             "excluded_penny_or_illiquid": int((is_penny_or_zero | is_illiquid).sum()),
             "excluded_insufficient_history": excluded_insufficient_history,
             "excluded_corp_action": excluded_corp_action,
+            "excluded_red_flags": excluded_red_flags,
             "qualified_count": len(df),
             "filtered_count": len(picks),
             "high_conviction_count": sum(1 for p in picks if p["verdict"] == "High Conviction"),
             "accumulate_count": sum(1 for p in picks if p["verdict"] == "Accumulate"),
+            "actionable_setups_count": sum(
+                1 for p in picks if p.get("entry_setup") in {"Pullback to Support", "Base Breakout", "Value Rebound"}
+            ),
         },
         "spotlight": spotlight,
         "sector_leaders": sector_leaders,
         "picks": picks,
         "methodology_note": (
-            "100% deterministic multi-factor quantitative model (no AI/LLM). Excludes Non-Compliant (NC), "
-            "debt/ETF/GEM/rights issues, sub-PKR 5 penny counters, illiquid stocks (<10k avg vol or <PKR 250k daily turnover), "
-            "and unadjusted >40% single-day corporate-action spikes. Quantitative ranking for research — not financial advice."
+            "100% deterministic PSX rule engine (no AI/LLM): uses split/bonus-adjusted history, skip-month momentum "
+            "(12-1M & 6-1M) + 20D up/down volume, sector-relative valuation, filed ROE & OCF cash-conversion checks "
+            "(circular-debt guard), PSX red-flag gating (Reg 5.11.1 NC, Reg 19.3 upper-lock & low-float traps), "
+            "and entry setup levels (Pullback / Breakout / Extended). Research only — not financial advice."
         ),
+    }
+
+
+def compute_sector_rotation(db_path: str | Path = DEFAULT_DB_PATH) -> dict[str, Any]:
+    """RRG-style PSX sector rotation radar (Leading / Improving / Weakening / Lagging) + macro tags."""
+    result = compute_investment_picks(db_path=db_path, strategy="overall")
+    if result.get("empty") or not result.get("picks"):
+        return {"empty": True, "as_of_date": result.get("as_of_date"), "sectors": [], "macro_context": {}}
+
+    kse = (result.get("benchmarks") or {}).get("KSE100") or {}
+    kse_1m = _finite(kse.get("ret_1m_pct")) or 0.0
+    kse_3m = _finite(kse.get("ret_3m_pct")) or 0.0
+
+    # Read latest stored macro direction if available
+    macro_dir: dict[str, str] = {}
+    with connect(db_path) as conn:
+        has_macro = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='macro_series'"
+        ).fetchone()
+        if has_macro:
+            for key in ("policy_rate", "usd_pkr", "brent_oil", "inflation_cpi"):
+                rows = conn.execute(
+                    "SELECT value FROM macro_series WHERE series_key=? ORDER BY period_date DESC LIMIT 2",
+                    (key,),
+                ).fetchall()
+                if len(rows) >= 2:
+                    curr, prev = float(rows[0]["value"]), float(rows[1]["value"])
+                    if curr < prev:
+                        macro_dir[key] = "falling"
+                    elif curr > prev:
+                        macro_dir[key] = "rising"
+                    else:
+                        macro_dir[key] = "flat"
+
+    by_sec: dict[str, list[dict[str, Any]]] = {}
+    for p in result["picks"]:
+        by_sec.setdefault(str(p["sector_name"]), []).append(p)
+
+    sectors_out: list[dict[str, Any]] = []
+    for sec_name, items in by_sec.items():
+        if len(items) < 1:
+            continue
+        r3 = [x["ret_3m_pct"] for x in items if x.get("ret_3m_pct") is not None]
+        r1 = [x["ret_1m_pct"] for x in items if x.get("ret_1m_pct") is not None]
+        avg_3m = float(np.mean(r3)) if r3 else 0.0
+        avg_1m = float(np.mean(r1)) if r1 else 0.0
+        rs_3m = round(avg_3m - kse_3m, 2)
+        rs_1m = round(avg_1m - kse_1m, 2)
+        rs_momentum = round(rs_1m - (rs_3m / 3.0), 2)
+
+        if rs_3m >= 0 and rs_momentum >= 0:
+            quadrant = "Leading"
+        elif rs_3m < 0 and rs_momentum >= 0:
+            quadrant = "Improving"
+        elif rs_3m >= 0 and rs_momentum < 0:
+            quadrant = "Weakening"
+        else:
+            quadrant = "Lagging"
+
+        above_50 = sum(
+            1 for x in items if x.get("price") and x.get("sma_50") and float(x["price"]) > float(x["sma_50"])
+        )
+        breadth_50 = round((above_50 / len(items)) * 100.0, 0)
+
+        sec_up = sec_name.upper()
+        tailwinds: list[str] = []
+        if macro_dir.get("policy_rate") == "falling" and any(
+            k in sec_up for k in ("CEMENT", "AUTOMOBILE", "TEXTILE", "PHARMACEUTICAL", "ENGINEERING", "STEEL", "REAL ESTATE")
+        ):
+            tailwinds.append("SBP easing tailwind")
+        if macro_dir.get("usd_pkr") == "rising" and any(
+            k in sec_up for k in ("EXPLORATION", "TECHNOLOGY", "TEXTILE")
+        ):
+            tailwinds.append("USD revenue hedge")
+        if macro_dir.get("brent_oil") == "rising" and "EXPLORATION" in sec_up:
+            tailwinds.append("Higher oil tailwind")
+
+        top_pick = items[0]
+        sectors_out.append(
+            {
+                "sector": sec_name,
+                "stocks": len(items),
+                "quadrant": quadrant,
+                "rs_3m_pct": rs_3m,
+                "rs_1m_pct": rs_1m,
+                "rs_momentum": rs_momentum,
+                "breadth_above_sma50_pct": breadth_50,
+                "avg_conviction": round(float(np.mean([x["conviction_score"] for x in items])), 1),
+                "top_symbol": top_pick["symbol"],
+                "top_score": top_pick["conviction_score"],
+                "top_setup": top_pick.get("entry_setup"),
+                "macro_tags": tailwinds,
+            }
+        )
+
+    order = {"Leading": 0, "Improving": 1, "Weakening": 2, "Lagging": 3}
+    sectors_out.sort(key=lambda x: (order.get(x["quadrant"], 9), -x["avg_conviction"]))
+    return {
+        "empty": False,
+        "as_of_date": result.get("as_of_date"),
+        "benchmark_kse100": kse,
+        "macro_direction": macro_dir,
+        "sectors": sectors_out,
     }
