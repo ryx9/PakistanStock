@@ -41,6 +41,7 @@ def run_daily_pipeline(
     db_path: str | Path = DEFAULT_DB_PATH,
     run_backup: bool = True,
     deliver_alerts: bool = True,
+    refresh_news: bool = False,
 ) -> dict[str, Any]:
     """Run the daily baseline maintenance pipeline.
 
@@ -106,6 +107,17 @@ def run_daily_pipeline(
         steps["alerts"] = {"status": "error", "error": str(exc)}
         errors.append(f"alerts: {exc}")
 
+    # 5. Optional Pakistani financial news RSS refresh
+    if refresh_news:
+        try:
+            from pakistan_stock.news import refresh_news_feeds
+
+            n_res = refresh_news_feeds(db_path=db_path, force=False)
+            steps["news"] = {"status": "ok", "inserted": n_res.get("inserted", 0), "errors": len(n_res.get("errors") or [])}
+        except Exception as exc:
+            steps["news"] = {"status": "error", "error": str(exc)}
+            errors.append(f"news: {exc}")
+
     completed = _now_iso()
     status = "ok" if not errors else ("partial" if len(errors) < 4 else "error")
     summary = {"status": status, "started_at": started, "completed_at": completed, "steps": steps, "errors": errors}
@@ -139,8 +151,13 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="PSX daily maintenance runner (backup, scans, alerts)")
     parser.add_argument("--no-backup", action="store_true", help="Skip encrypted backup step")
     parser.add_argument("--no-deliver", action="store_true", help="Evaluate alerts without delivering")
+    parser.add_argument("--no-news", action="store_true", help="Skip Pakistani financial RSS news refresh")
     args = parser.parse_args()
-    result = run_daily_pipeline(run_backup=not args.no_backup, deliver_alerts=not args.no_deliver)
+    result = run_daily_pipeline(
+        run_backup=not args.no_backup,
+        deliver_alerts=not args.no_deliver,
+        refresh_news=not args.no_news,
+    )
     print(json.dumps(result, indent=2))
 
 

@@ -124,6 +124,12 @@ from pakistan_stock.database import (
 )
 from pakistan_stock.llm import DEFAULT_SYSTEM_PROMPT, GroqAnalyzer
 from pakistan_stock.market_data import PSXDataProvider
+from pakistan_stock.news import (
+    add_manual_news_item,
+    build_worth_noticing_radar,
+    list_news,
+    refresh_news_feeds,
+)
 from pakistan_stock.rankings import compute_investment_picks, compute_sector_rotation
 from pakistan_stock.reports import build_weighted_index, correlation_matrix
 from pakistan_stock.sync_daemon import (
@@ -3377,6 +3383,65 @@ def api_scheduler_run(payload: SchedulerRunRequest) -> dict[str, Any]:
         run_backup=payload.run_backup,
         deliver_alerts=payload.deliver_alerts,
     )
+
+
+class ManualNewsRequest(BaseModel):
+    title: str
+    source: str = "manual"
+    source_url: str = ""
+    summary: str = ""
+    published_at: str | None = None
+    symbols: list[str] = Field(default_factory=list)
+
+
+@app.get("/api/news")
+def api_get_news(
+    symbol: str | None = None,
+    category: str | None = None,
+    impact: str | None = None,
+    holdings_only: bool = False,
+    relevant_only: bool = True,
+    limit: int = 40,
+) -> dict[str, Any]:
+    return list_news(
+        db_path=_db_path(),
+        symbol=symbol,
+        category=category,
+        impact=impact,
+        holdings_only=holdings_only,
+        relevant_only=relevant_only,
+        limit=max(1, min(150, limit)),
+    )
+
+
+@app.post("/api/news/refresh")
+def api_refresh_news(force: bool = True) -> dict[str, Any]:
+    return refresh_news_feeds(db_path=_db_path(), force=force)
+
+
+@app.post("/api/news", status_code=201)
+def api_add_manual_news(payload: ManualNewsRequest) -> dict[str, Any]:
+    try:
+        item = add_manual_news_item(
+            title=payload.title,
+            source=payload.source,
+            source_url=payload.source_url,
+            summary=payload.summary,
+            published_at=payload.published_at,
+            symbols=payload.symbols,
+            db_path=_db_path(),
+        )
+        return {"item": item}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/api/radar")
+def api_worth_noticing_radar(refresh_news: bool = False) -> dict[str, Any]:
+    db = _db_path()
+    radar = build_worth_noticing_radar(db_path=db, auto_refresh_news=refresh_news)
+    rotation = compute_sector_rotation(db_path=db)
+    return {**radar, "sector_rotation": rotation}
 
 
 if FRONTEND_DIST.exists():
