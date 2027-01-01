@@ -7,6 +7,7 @@ import { api } from '../api';
 import { DataTable, type TableColumn } from '../components/DataTable';
 import { EChartBox } from '../components/EChartBox';
 import { KpiCard } from '../components/KpiCard';
+import { MarketPulsePanel } from '../components/MarketPulsePanel';
 import { useAppState } from '../state/AppStateContext';
 import { useTheme } from '../state/ThemeContext';
 import { RANGE_OPTIONS, type RangePreset } from '../types';
@@ -796,6 +797,9 @@ export function MarketOverviewPage() {
           />
         </div>
       )}
+
+      {/* Market Pulse — News, Worth Noticing Radar & Sector Rotation */}
+      <MarketPulsePanel />
 
       {/* Breadth + Sector Performance */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">

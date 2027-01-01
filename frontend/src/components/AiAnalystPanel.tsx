@@ -5,7 +5,7 @@ import remarkGfm from 'remark-gfm';
 import { AlertTriangle, ChevronDown, ChevronUp, RotateCcw, Send } from 'lucide-react';
 import { api } from '../api';
 import { useAppState } from '../state/AppStateContext';
-import type { AiChatMessage, AiScope } from '../types';
+import type { AiChatMessage, AiScope, AiToolTraceItem } from '../types';
 
 export interface AiAnalystPanelProps {
   scope: AiScope;
@@ -18,27 +18,30 @@ export interface AiAnalystPanelProps {
 interface ChatTurn extends AiChatMessage {
   model?: string;
   totalTokens?: number;
+  toolTrace?: AiToolTraceItem[];
 }
 
 const PROMPT_PRESETS: Record<AiScope, Array<{ label: string; prompt: string }>> = {
   stock: [
-    { label: 'Trend & momentum', prompt: 'Summarize the price trend, technical momentum, and key risk caveats for this stock.' },
-    { label: 'MA & RSI alignment', prompt: 'Evaluate SMA 20/50/200 alignment, Bollinger Bands, RSI-14, and MACD signals.' },
-    { label: 'Peer comparison', prompt: 'How does this stock compare against its top sector peers on return, P/E, and dividend yield?' },
-    { label: 'Volatility & drawdown', prompt: 'Assess realized volatility, max drawdown, 52-week position, and any flagged anomaly bars.' },
+    { label: 'Full PSX deep dive', prompt: 'Run a full PSX deep dive on this stock: fundamentals, cash conversion, valuation vs sector, red flags, recent news/filings, and whether today is a good entry setup.' },
+    { label: 'Entry zone & risk check', prompt: 'Check entry setup, swing-low stop, reward-to-risk, and run a pre-trade risk check for buying PKR 50,000 in my portfolio.' },
+    { label: 'Peer & thesis audit', prompt: 'Compare this stock with top sector peers and check any saved notes, theses, or corporate actions.' },
+    { label: 'News & catalysts', prompt: 'Summarize recent Pakistani business news, filings, and macro factors impacting this stock.' },
   ],
   sector: [
-    { label: 'Sector rotation & breadth', prompt: 'Summarize sector momentum, SMA-50/200 breadth, and top leaders vs laggards.' },
-    { label: 'Valuation dispersion', prompt: 'Compare return dispersion, P/E multiples, and dividend yields across constituents.' },
-    { label: 'Risk & concentration', prompt: 'Highlight market-cap concentration and notable outliers in this sector view.' },
+    { label: 'Rotation & top setups', prompt: 'Check sector rotation quadrant, macro tailwinds, and top actionable entry setups in this sector.' },
+    { label: 'Valuation & traps', prompt: 'Compare valuation, dividend yields, and any red flags across this sector.' },
+    { label: 'Sector news brief', prompt: 'Summarize recent news and macro headlines affecting this PSX sector.' },
   ],
   compare: [
-    { label: 'Rank risk & return', prompt: 'Rank the compared entities by return, annualized volatility, and maximum drawdown.' },
-    { label: 'Spot divergences', prompt: 'Highlight relative strength divergences and key trade-offs across the compared names.' },
+    { label: 'Winner head-to-head', prompt: 'Compare these tickers across conviction score, fundamentals, red flags, entry setups, and risk-adjusted return.' },
+    { label: 'Portfolio fit', prompt: 'Which of these fits my existing portfolio best without breaching sector or stock concentration limits?' },
   ],
   market: [
-    { label: 'Market breadth & leadership', prompt: 'Summarize overall PSX breadth, cap-weighted vs equal-weighted divergence, and sector leadership.' },
-    { label: 'Gainers vs decliners', prompt: 'Analyze today/period sector rotation and standout gainers vs decliners.' },
+    { label: 'Actionable setups today', prompt: 'Find the top 3 actionable PSX entry setups (Pullback or Base Breakout) with zero red flags, entry zones, stops, and R:R.' },
+    { label: 'Audit my portfolio', prompt: 'Audit my current portfolio holdings against today’s PSX news, worth-noticing radar, red flags, and sector concentration.' },
+    { label: 'Deploy PKR 100k', prompt: 'Suggest how to deploy PKR 100,000 across 2–3 high-conviction PSX picks, checking pre-trade risk limits and sector rotation.' },
+    { label: 'Macro & news briefing', prompt: 'Give a concise PSX briefing combining today’s top Pakistani news, worth-noticing tape signals, and sector rotation.' },
   ],
 };
 
@@ -113,6 +116,7 @@ export function AiAnalystPanel({
         end: range === 'Custom' ? customEnd : undefined,
         model: selectedModel || undefined,
         messages: recent,
+        agent_mode: true,
       });
     },
     onSuccess: (res) => {
@@ -123,6 +127,7 @@ export function AiAnalystPanel({
           content: res.answer,
           model: res.model,
           totalTokens: typeof res.usage?.total_tokens === 'number' ? res.usage.total_tokens : undefined,
+          toolTrace: res.tool_trace || [],
         },
       ]);
       setDisclaimer(res.disclaimer);
@@ -212,7 +217,7 @@ export function AiAnalystPanel({
         {messages.length === 0 ? (
           <div className="py-2 space-y-2.5">
             <p className="text-[13px] text-muted">
-              Runs only when you send a prompt. Sends compact snapshot metrics and technicals for{' '}
+              PSX Research Agent — runs only when asked. Can query live SQLite rankings, fundamentals, red flags, news, portfolios, and risk checks for{' '}
               <span className="text-[var(--ink)] font-medium">{scopeLabel}</span>.
             </p>
             <div className="flex flex-wrap gap-1.5">
@@ -250,6 +255,20 @@ export function AiAnalystPanel({
                 <p className="whitespace-pre-wrap">{msg.content}</p>
               ) : (
                 <div className="space-y-2">
+                  {msg.toolTrace && msg.toolTrace.length > 0 && (
+                    <details className="border border-[var(--border)] rounded-[4px] px-2.5 py-1.5 text-[11px] text-muted">
+                      <summary className="cursor-pointer select-none font-medium text-[var(--ink)]">
+                        Queried {msg.toolTrace.length} live PSX tool{msg.toolTrace.length === 1 ? '' : 's'}
+                      </summary>
+                      <ul className="mt-1.5 space-y-1 tabular-nums">
+                        {msg.toolTrace.map((t, ti) => (
+                          <li key={ti}>
+                            <code className="text-[var(--ink)]">{t.tool}</code> — {t.summary}
+                          </li>
+                        ))}
+                      </ul>
+                    </details>
+                  )}
                   <ReactMarkdown
                     remarkPlugins={[remarkGfm]}
                     components={{

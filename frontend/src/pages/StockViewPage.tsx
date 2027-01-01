@@ -8,6 +8,7 @@ import { AiAnalystPanel } from '../components/AiAnalystPanel';
 import { DataTable, type TableColumn } from '../components/DataTable';
 import { EChartBox } from '../components/EChartBox';
 import { KpiCard } from '../components/KpiCard';
+import { MarketPulsePanel } from '../components/MarketPulsePanel';
 import { MonitorButton } from '../components/MonitorButton';
 import { useAppState } from '../state/AppStateContext';
 import { useTheme } from '../state/ThemeContext';
@@ -54,7 +55,7 @@ export function StockViewPage() {
   const [showMacd, setShowMacd] = useState(false);
   const [showStoch, setShowStoch] = useState(false);
   const [peerSymbol, setPeerSymbol] = useState('None');
-  const [bottomTab, setBottomTab] = useState<'seasonality' | 'ohlcv' | 'ai'>('ai');
+  const [bottomTab, setBottomTab] = useState<'seasonality' | 'ohlcv' | 'ai' | 'news'>('ai');
 
   const { data, isLoading, isFetching, error } = useQuery({
     queryKey: [
@@ -645,7 +646,8 @@ export function StockViewPage() {
           <div className="terminal-panel overflow-hidden">
             <div className="flex flex-wrap items-center gap-1 px-3 border-b border-[var(--border)]">
               {[
-                { id: 'ai', label: 'Optional AI Analysis', icon: MessageSquare },
+                { id: 'ai', label: 'AI Research Agent', icon: MessageSquare },
+                { id: 'news', label: 'Related News' },
                 { id: 'seasonality', label: 'Monthly Seasonality' },
                 { id: 'ohlcv', label: 'Daily OHLCV History' },
               ].map((tab) => {
@@ -669,6 +671,7 @@ export function StockViewPage() {
 
             <div className="p-4">
               {bottomTab === 'ai' && <AiAnalystPanel scope="stock" symbol={data.symbol} />}
+              {bottomTab === 'news' && <MarketPulsePanel symbol={data.symbol} />}
               {bottomTab === 'seasonality' && (
                 <EChartBox
                   option={seasonalityOption}

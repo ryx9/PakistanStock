@@ -21,6 +21,9 @@ const LEADERBOARD_COLUMNS: TableColumn[] = [
   { key: 'sector_name', label: 'Sector', linkType: 'sector' },
   { key: 'conviction_score', label: 'Score', format: 'number', decimals: 1, align: 'right' },
   { key: 'verdict', label: 'Verdict' },
+  { key: 'entry_setup', label: 'Setup' },
+  { key: 'stop_loss_ref', label: 'Stop Ref', format: 'price', align: 'right' },
+  { key: 'reward_to_risk', label: 'R:R', format: 'number', decimals: 1, align: 'right' },
   { key: 'price', label: 'Price', format: 'price', align: 'right' },
   { key: 'ret_1y_pct', label: '1Y %', format: 'percent', align: 'right' },
   { key: 'alpha_1y_pct', label: 'Alpha vs KSE100', format: 'percent', align: 'right' },
@@ -62,6 +65,11 @@ function SpotlightPanel({
               {pick.symbol}
             </Link>
             <span className="text-[12px] text-[var(--ink-muted)]">{pick.verdict}</span>
+            {pick.entry_setup && (
+              <span className="border border-[var(--border)] rounded-[4px] px-1.5 py-0 text-[11px] text-[var(--ink)]">
+                {pick.entry_setup}
+              </span>
+            )}
           </div>
           <div className="text-[13px] text-[var(--ink-muted)] truncate mt-0.5" title={pick.name}>
             {pick.name}
@@ -147,6 +155,25 @@ function SpotlightPanel({
             <span>Value {pick.value_income_score?.toFixed(0) ?? '—'}</span>
             <span>Liq {pick.liquidity_scale_score?.toFixed(0) ?? '—'}</span>
             <span>Trend {pick.trend_score?.toFixed(0) ?? '—'}</span>
+            {pick.entry_zone_low != null && pick.entry_zone_high != null && (
+              <span>
+                Zone <strong className="text-[var(--ink)]">{fmtNumber(pick.entry_zone_low)}–{fmtNumber(pick.entry_zone_high)}</strong>
+              </span>
+            )}
+            {pick.stop_loss_ref != null && (
+              <span>
+                Stop <strong className="text-[var(--ink)]">{fmtNumber(pick.stop_loss_ref)}</strong>
+              </span>
+            )}
+            {pick.reward_to_risk != null && (
+              <span>
+                R:R <strong className="text-[var(--ink)]">{pick.reward_to_risk.toFixed(1)}x</strong>
+              </span>
+            )}
+            {pick.cash_conversion_pct != null && (
+              <span>Cash Conv {pick.cash_conversion_pct.toFixed(0)}%</span>
+            )}
+            {pick.is_split_adjusted && <span>Split-Adjusted</span>}
           </div>
           <ul className="space-y-1 text-[var(--ink)] list-disc list-inside">
             {pick.reasons.slice(0, 3).map((r, idx) => (

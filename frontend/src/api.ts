@@ -424,4 +424,89 @@ export const api = {
       },
       90_000
     ),
+
+  radar: (refreshNews = false) =>
+    fetchJson<{
+      generated_at: string;
+      held_symbols: string[];
+      watched_symbols: string[];
+      news_last_fetched_at: string | null;
+      notices: Array<{
+        kind: string;
+        severity: string;
+        symbol?: string | null;
+        title: string;
+        detail: string;
+        source_url?: string;
+        in_focus?: boolean;
+      }>;
+      news: Array<{
+        id: number;
+        source: string;
+        source_label: string;
+        source_url: string;
+        title: string;
+        summary: string;
+        published_at: string;
+        category: string;
+        impact: string;
+        matched_symbols: string[];
+        matched_sectors: string[];
+        touches_portfolio: boolean;
+        touches_watchlist: boolean;
+      }>;
+      sector_rotation?: {
+        empty: boolean;
+        as_of_date?: string;
+        macro_direction?: Record<string, string>;
+        sectors: Array<{
+          sector: string;
+          stocks: number;
+          quadrant: string;
+          rs_3m_pct: number;
+          rs_1m_pct: number;
+          rs_momentum: number;
+          breadth_above_sma50_pct: number;
+          avg_conviction: number;
+          top_symbol: string;
+          top_score: number;
+          top_setup?: string;
+          macro_tags?: string[];
+        }>;
+      };
+    }>(`/api/radar${qs({ refresh_news: refreshNews })}`),
+
+  news: (params: { symbol?: string; category?: string; holdingsOnly?: boolean; limit?: number }) =>
+    fetchJson<{
+      last_fetched_at: string | null;
+      count: number;
+      items: Array<{
+        id: number;
+        source_label: string;
+        source_url: string;
+        title: string;
+        summary: string;
+        published_at: string;
+        category: string;
+        impact: string;
+        matched_symbols: string[];
+        matched_sectors: string[];
+        touches_portfolio: boolean;
+        touches_watchlist: boolean;
+      }>;
+    }>(
+      `/api/news${qs({
+        symbol: params.symbol,
+        category: params.category,
+        holdings_only: params.holdingsOnly || undefined,
+        limit: params.limit ?? 30,
+      })}`
+    ),
+
+  refreshNews: (force = true) =>
+    fetchJson<{ refreshed: boolean; inserted: number; parsed?: number; errors: string[] }>(
+      `/api/news/refresh${qs({ force })}`,
+      { method: 'POST' },
+      30_000
+    ),
 };

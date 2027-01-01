@@ -377,6 +377,12 @@ export interface AiChatMessage {
   content: string;
 }
 
+export interface AiToolTraceItem {
+  tool: string;
+  args: Record<string, unknown>;
+  summary: string;
+}
+
 export interface AiAnalyzeRequest {
   scope: AiScope;
   symbol?: string;
@@ -387,6 +393,7 @@ export interface AiAnalyzeRequest {
   end?: string;
   model?: string;
   messages: AiChatMessage[];
+  agent_mode?: boolean;
 }
 
 export interface AiAnalyzeResponse {
@@ -400,6 +407,7 @@ export interface AiAnalyzeResponse {
     total_tokens?: number;
     [key: string]: unknown;
   };
+  tool_trace?: AiToolTraceItem[];
   disclaimer: string;
   context_summary: Record<string, unknown>;
 }
@@ -434,6 +442,19 @@ export interface PickItem {
   value_income_score: number | null;
   liquidity_scale_score: number | null;
   trend_score: number | null;
+  fundamental_quality_score?: number | null;
+  roe_pct?: number | null;
+  cash_conversion_pct?: number | null;
+  is_split_adjusted?: boolean;
+  up_down_vol_ratio_20d?: number | null;
+  upper_locks_20d?: number;
+  red_flags?: Array<{ flag_key: string; label: string; action: string; evidence: string }>;
+  entry_setup?: string;
+  entry_zone_low?: number | null;
+  entry_zone_high?: number | null;
+  stop_loss_ref?: number | null;
+  target_ref?: number | null;
+  reward_to_risk?: number | null;
   ret_1m_pct: number | null;
   ret_3m_pct: number | null;
   ret_6m_pct: number | null;
