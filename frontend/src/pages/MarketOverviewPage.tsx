@@ -676,13 +676,20 @@ export function MarketOverviewPage() {
 
   if (isLoading && !data) {
     return (
-      <div className="space-y-4">
-        <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+      <div className="space-y-8">
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-6">
           {Array.from({ length: 5 }).map((_, i) => (
-            <div key={i} className="h-20 terminal-panel animate-pulse" />
+            <div key={i} className="border-t border-[var(--border)] pt-3 space-y-2">
+              <div className="terminal-skeleton h-3 w-20" />
+              <div className="terminal-skeleton h-6 w-24" />
+              <div className="terminal-skeleton h-3 w-28" />
+            </div>
           ))}
         </div>
-        <div className="h-80 terminal-panel animate-pulse" />
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
+          <div className="lg:col-span-5 terminal-skeleton h-80" />
+          <div className="lg:col-span-7 terminal-skeleton h-80" />
+        </div>
       </div>
     );
   }
@@ -706,19 +713,19 @@ export function MarketOverviewPage() {
   }
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-8">
       {/* Window & Universe Filters */}
-      <div className="flex flex-wrap items-center justify-between gap-3 text-[13px] pb-3 border-b border-[var(--border)]">
+      <div className="flex flex-wrap items-center justify-between gap-3 text-[13px]">
         <div className="flex items-center gap-3 text-[var(--ink-muted)] tabular-nums">
           <span>
-            Window: <span className="text-[var(--ink)]">{data?.range_start}</span> –{' '}
+            <span className="text-[var(--ink)]">{data?.range_start}</span> –{' '}
             <span className="text-[var(--ink)]">{data?.range_end}</span>
           </span>
           {isFetching && data && <span className="text-[12px]">Updating…</span>}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <label className="flex items-center gap-1.5 text-[var(--ink-muted)]">
+        <div className="flex flex-wrap items-center gap-3">
+          <label className="flex items-center gap-1.5 text-[var(--ink-muted)] text-[12px]">
             <span>Universe</span>
             <select
               value={universe}
@@ -730,7 +737,7 @@ export function MarketOverviewPage() {
               <option value="Compare tray">Compare tray</option>
             </select>
           </label>
-          <label className="flex items-center gap-1.5 text-[var(--ink-muted)]">
+          <label className="flex items-center gap-1.5 text-[var(--ink-muted)] text-[12px]">
             <span>Breadth</span>
             <select
               value={breadthFilter}
@@ -747,34 +754,36 @@ export function MarketOverviewPage() {
       </div>
 
       {selectedDay && range !== '1D' && (
-        <div className="terminal-panel px-3 py-2 flex items-center justify-between text-[13px]">
+        <div className="border-y border-[var(--border)] py-2 flex items-center justify-between text-[13px]">
           <span>
             Filtered to session <strong className="tabular-nums">{selectedDay}</strong>
           </span>
           <button
             type="button"
             onClick={() => setSelectedDay(null)}
-            className="terminal-btn h-7 px-2 text-[12px] inline-flex items-center gap-1"
+            className="terminal-ghost h-7 px-2 text-[12px] inline-flex items-center gap-1 cursor-pointer"
           >
             <X className="w-3 h-3" /> Clear date
           </button>
         </div>
       )}
 
-      {/* Open KPI Strip */}
+      {/* Hero KPI Row — Lead Metric Prominent Top-Left */}
       {stats && (
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-x-6 gap-y-2">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-x-8 gap-y-4">
           <KpiCard
-            label="Board Symbols"
-            value={stats.board_symbols.toLocaleString()}
-            subtext={`${stats.active_count.toLocaleString()} active`}
+            prominent
+            label="Net Breadth"
+            value={`${stats.net_breadth >= 0 ? '+' : ''}${stats.net_breadth.toLocaleString()}`}
+            delta={stats.net_breadth}
+            deltaText={`${stats.up.toLocaleString()} up · ${stats.down.toLocaleString()} down`}
           />
           <KpiCard
             label="Advancers"
             value={stats.up.toLocaleString()}
             delta={stats.active_count ? (stats.up / stats.active_count) * 100 : null}
             deltaText={
-              stats.active_count ? `+${((stats.up / stats.active_count) * 100).toFixed(1)}% of active` : undefined
+              stats.active_count ? `${((stats.up / stats.active_count) * 100).toFixed(1)}% of active` : undefined
             }
           />
           <KpiCard
@@ -782,18 +791,18 @@ export function MarketOverviewPage() {
             value={stats.down.toLocaleString()}
             delta={stats.active_count ? -((stats.down / stats.active_count) * 100) : null}
             deltaText={
-              stats.active_count ? `-${((stats.down / stats.active_count) * 100).toFixed(1)}% of active` : undefined
+              stats.active_count ? `${((stats.down / stats.active_count) * 100).toFixed(1)}% of active` : undefined
             }
           />
           <KpiCard
-            label="Net Breadth"
-            value={`${stats.net_breadth >= 0 ? '+' : ''}${stats.net_breadth.toLocaleString()}`}
-            subtext={`${stats.flat.toLocaleString()} unchanged`}
+            label="Board Symbols"
+            value={stats.board_symbols.toLocaleString()}
+            subtext={`${stats.active_count.toLocaleString()} active · ${stats.flat.toLocaleString()} flat`}
           />
           <KpiCard
             label="History Coverage"
             value={`${stats.history_covered.toLocaleString()} / ${stats.history_total.toLocaleString()}`}
-            subtext="Equities with bars"
+            subtext="Equities with daily bars"
           />
         </div>
       )}
@@ -801,23 +810,25 @@ export function MarketOverviewPage() {
       {/* Market Pulse — News, Worth Noticing Radar & Sector Rotation */}
       <MarketPulsePanel />
 
-      {/* Breadth + Sector Performance */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+      {/* Breadth + Sector Performance — Borderless Split */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
         <div className="lg:col-span-5">
           {range === '1D' ? (
             <EChartBox
+              borderless
               title="Market Breadth"
               subtitle="Advancers vs decliners (latest snapshot)"
               option={breadthDonutOption}
-              height={360}
+              height={340}
               filename="psx-breadth-1d"
             />
           ) : (
             <EChartBox
+              borderless
               title="Historical Market Breadth"
               subtitle="Click any session to filter tables to that date"
               option={breadthSeriesOption}
-              height={360}
+              height={340}
               filename="psx-breadth-history"
               onPointClick={(params) => {
                 if (params.name && /^\d{4}-\d{2}-\d{2}/.test(params.name)) {
@@ -830,9 +841,10 @@ export function MarketOverviewPage() {
 
         <div className="lg:col-span-7">
           <EChartBox
+            borderless
             title="Sector Performance"
             subtitle="Click a bar to open the Sector Workspace"
-            height={360}
+            height={340}
             filename="psx-sector-performance"
             option={sectorChartOption}
             onPointClick={(params) => {
@@ -859,6 +871,7 @@ export function MarketOverviewPage() {
 
       {/* Market Map Preview */}
       <EChartBox
+        borderless
         title={activePreviewSector ? `Market Map · ${activePreviewSector}` : 'Market Map Preview'}
         subtitle={
           activePreviewSector

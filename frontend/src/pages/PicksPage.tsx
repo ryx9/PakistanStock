@@ -477,13 +477,16 @@ export function PicksPage() {
       </div>
 
       {isLoading && !data ? (
-        <div className="space-y-4">
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="space-y-6">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-6">
             {[1, 2, 3, 4].map((i) => (
-              <div key={i} className="h-20 terminal-panel animate-pulse" />
+              <div key={i} className="border-t border-[var(--border)] pt-3 space-y-2">
+                <div className="terminal-skeleton h-3 w-20" />
+                <div className="terminal-skeleton h-6 w-24" />
+              </div>
             ))}
           </div>
-          <div className="h-72 terminal-panel animate-pulse" />
+          <div className="terminal-skeleton h-64 w-full" />
         </div>
       ) : error && !data ? (
         <div className="terminal-panel p-4 flex items-center gap-2 text-[14px]">

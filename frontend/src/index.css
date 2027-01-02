@@ -20,20 +20,28 @@
 
 @layer base {
   :root {
+    /* Core 4-color terminal palette (Light) */
     --bg: #FAFAF8;
     --ink: #1B1C1A;
     --gain: #137A4B;
     --loss: #B3362D;
 
-    --border: color-mix(in srgb, var(--ink) 12%, transparent);
-    --hover: color-mix(in srgb, var(--ink) 5%, transparent);
-    --muted: color-mix(in srgb, var(--ink) 68%, transparent);
-    --ink-soft: color-mix(in srgb, var(--ink) 20%, transparent);
-    --ink-faint: color-mix(in srgb, var(--ink) 8%, transparent);
-    --gain-bg: color-mix(in srgb, var(--gain) 10%, transparent);
-    --loss-bg: color-mix(in srgb, var(--loss) 10%, transparent);
+    /* Semantic opacity-derived roles */
+    --border: color-mix(in srgb, var(--ink) 11%, transparent);
+    --border-subtle: color-mix(in srgb, var(--ink) 6%, transparent);
+    --border-strong: color-mix(in srgb, var(--ink) 20%, transparent);
+    --hover: color-mix(in srgb, var(--ink) 4.5%, transparent);
+    --surface-hover: var(--hover);
+    --surface-subtle: color-mix(in srgb, var(--ink) 2.5%, transparent);
+    --muted: color-mix(in srgb, var(--ink) 62%, transparent);
+    --ink-muted: var(--muted);
+    --ink-soft: color-mix(in srgb, var(--ink) 24%, transparent);
+    --ink-faint: color-mix(in srgb, var(--ink) 7%, transparent);
+    --gain-bg: color-mix(in srgb, var(--gain) 9%, transparent);
+    --loss-bg: color-mix(in srgb, var(--loss) 9%, transparent);
     --surface: var(--bg);
 
+    /* Spacing & radius scale */
     --radius-control: 4px;
     --radius-panel: 6px;
 
@@ -42,10 +50,20 @@
 
   :root.dark,
   :root[data-theme="dark"] {
+    /* Core 4-color terminal palette (Dark) */
     --bg: #141514;
     --ink: #E6E6E2;
     --gain: #4CBB85;
     --loss: #E8746A;
+
+    --border: color-mix(in srgb, var(--ink) 11%, transparent);
+    --border-subtle: color-mix(in srgb, var(--ink) 6%, transparent);
+    --border-strong: color-mix(in srgb, var(--ink) 22%, transparent);
+    --hover: color-mix(in srgb, var(--ink) 5%, transparent);
+    --surface-hover: var(--hover);
+    --surface-subtle: color-mix(in srgb, var(--ink) 3%, transparent);
+    --muted: color-mix(in srgb, var(--ink) 60%, transparent);
+    --ink-muted: var(--muted);
 
     color-scheme: dark;
   }
@@ -56,6 +74,8 @@
     background-color: var(--bg);
     color: var(--ink);
     -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
     overflow-x: clip;
   }
 
@@ -65,7 +85,7 @@
     background-color: var(--bg);
     color: var(--ink);
     font-size: 14px;
-    line-height: 1.45;
+    line-height: 1.5;
     overflow-x: clip;
   }
 
@@ -97,35 +117,55 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* Primary action button: solid ink on background */
 .terminal-btn-primary {
   background-color: var(--ink);
   color: var(--bg);
   border: 1px solid var(--ink);
   border-radius: var(--radius-control);
   font-weight: 500;
-  transition: opacity 120ms ease;
+  transition: opacity 140ms ease;
 }
 .terminal-btn-primary:hover:not(:disabled) {
-  opacity: 0.86;
+  opacity: 0.85;
 }
 .terminal-btn-primary:disabled {
-  opacity: 0.4;
+  opacity: 0.35;
   cursor: not-allowed;
 }
 
+/* Secondary ghost/hairline button */
 .terminal-btn {
   background-color: transparent;
   color: var(--ink);
   border: 1px solid var(--border);
   border-radius: var(--radius-control);
   font-weight: 500;
-  transition: background-color 120ms ease;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
 }
 .terminal-btn:hover:not(:disabled) {
   background-color: var(--hover);
+  border-color: var(--border-strong);
 }
 .terminal-btn:disabled {
-  opacity: 0.4;
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+/* Minimal icon/ghost action (no resting border) */
+.terminal-ghost {
+  background-color: transparent;
+  color: var(--muted);
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  transition: background-color 140ms ease, color 140ms ease;
+}
+.terminal-ghost:hover:not(:disabled) {
+  background-color: var(--hover);
+  color: var(--ink);
+}
+.terminal-ghost:disabled {
+  opacity: 0.35;
   cursor: not-allowed;
 }
 
@@ -134,22 +174,36 @@
   color: var(--ink);
   border: 1px solid var(--border);
   border-radius: var(--radius-control);
+  transition: border-color 140ms ease;
+}
+.terminal-input:hover:not(:disabled) {
+  border-color: var(--border-strong);
+}
+.terminal-input:focus {
+  border-color: var(--ink);
 }
 .terminal-input::placeholder {
   color: var(--muted);
 }
 
+/* Calm surface panel */
 .terminal-panel {
   background-color: var(--bg);
   border: 1px solid var(--border);
   border-radius: var(--radius-panel);
 }
 
+/* Borderless editorial section separated by whitespace */
+.terminal-section {
+  background-color: transparent;
+}
+
 .terminal-link {
   color: var(--ink);
   text-decoration: underline;
-  text-decoration-color: var(--border);
-  text-underline-offset: 2px;
+  text-decoration-color: var(--border-strong);
+  text-underline-offset: 3px;
+  transition: text-decoration-color 120ms ease;
 }
 .terminal-link:hover {
   text-decoration-color: var(--ink);
@@ -165,7 +219,18 @@
   color: var(--muted);
 }
 
-/* Sticky table headers and first column */
+/* Loading skeleton pulse using pure ink-faint token */
+@keyframes terminal-pulse {
+  0%, 100% { opacity: 0.45; }
+  50% { opacity: 0.9; }
+}
+.terminal-skeleton {
+  background-color: var(--ink-faint);
+  border-radius: var(--radius-control);
+  animation: terminal-pulse 1.6s ease-in-out infinite;
+}
+
+/* Minimal, scannable data tables with sticky headers & first column */
 .terminal-table {
   width: 100%;
   border-collapse: separate;
@@ -181,20 +246,26 @@
   border-bottom: 1px solid var(--border);
   color: var(--muted);
   font-weight: 500;
-  font-size: 12px;
-  padding: 8px 12px;
+  font-size: 11px;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  padding: 9px 14px;
   white-space: nowrap;
 }
 .terminal-table tbody td {
-  border-bottom: 1px solid var(--border);
-  padding: 7px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+  padding: 9px 14px;
   white-space: nowrap;
+  transition: background-color 100ms ease;
+}
+.terminal-table tbody tr:last-child td {
+  border-bottom: none;
 }
 .terminal-table tbody tr:hover td {
   background-color: var(--hover);
 }
 .terminal-table tbody tr[data-selected="true"] td {
-  background-color: var(--hover);
+  background-color: var(--surface-subtle);
 }
 .terminal-table .sticky-col {
   position: sticky;
@@ -206,20 +277,23 @@
   z-index: 3;
 }
 .terminal-table tbody tr:hover td.sticky-col {
-  background-color: color-mix(in srgb, var(--ink) 5%, var(--bg));
+  background-color: color-mix(in srgb, var(--ink) 4.5%, var(--bg));
+}
+.terminal-table tbody tr[data-selected="true"] td.sticky-col {
+  background-color: color-mix(in srgb, var(--ink) 2.5%, var(--bg));
 }
 
 ::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 6px;
+  height: 6px;
 }
 ::-webkit-scrollbar-track {
-  background: var(--bg);
+  background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: color-mix(in srgb, var(--ink) 20%, transparent);
-  border-radius: 4px;
+  background: color-mix(in srgb, var(--ink) 16%, transparent);
+  border-radius: 3px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: color-mix(in srgb, var(--ink) 35%, transparent);
+  background: color-mix(in srgb, var(--ink) 30%, transparent);
 }

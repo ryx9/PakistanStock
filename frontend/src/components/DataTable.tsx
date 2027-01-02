@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
@@ -9,6 +10,7 @@ import {
   Download,
   Filter,
   Plus,
+  RotateCcw,
   Search,
   X,
 } from 'lucide-react';
@@ -44,6 +46,10 @@ interface DataTableProps<T extends object> {
   defaultSortDir?: 'asc' | 'desc';
   emptyMessage?: string;
   headerActions?: React.ReactNode;
+  isLoading?: boolean;
+  error?: string | null;
+  onRetry?: () => void;
+  framed?: boolean;
 }
 
 const KNOWN_LABELS: Record<string, Partial<TableColumn>> = {
@@ -51,7 +57,7 @@ const KNOWN_LABELS: Record<string, Partial<TableColumn>> = {
   name: { label: 'Company', align: 'left' },
   sector_name: { label: 'Sector', linkType: 'sector', align: 'left' },
   sector: { label: 'Sector', linkType: 'sector', align: 'left' },
-  price: { label: 'Price (PKR)', format: 'price', align: 'right' },
+  price: { label: 'Price', format: 'price', align: 'right' },
   close: { label: 'Close', format: 'price', align: 'right' },
   open: { label: 'Open', format: 'price', align: 'right' },
   high: { label: 'High', format: 'price', align: 'right' },
@@ -61,14 +67,14 @@ const KNOWN_LABELS: Record<string, Partial<TableColumn>> = {
   return_pct: { label: 'Return %', format: 'percent', align: 'right' },
   daily_return_pct: { label: 'Daily %', format: 'percent', align: 'right' },
   market_cap: { label: 'Market Cap', format: 'pkr_compact', align: 'right' },
-  volume_avg_30d: { label: '30d Avg Vol', format: 'compact', align: 'right' },
-  avg_volume_30d: { label: '30d Avg Vol', format: 'compact', align: 'right' },
+  volume_avg_30d: { label: '30D Vol', format: 'compact', align: 'right' },
+  avg_volume_30d: { label: '30D Vol', format: 'compact', align: 'right' },
   volume: { label: 'Volume', format: 'compact', align: 'right' },
   estimated_value_30d: { label: 'Est. Daily Value', format: 'pkr_compact', align: 'right' },
   pe_ratio: { label: 'P/E', format: 'number', align: 'right' },
-  dividend_yield: { label: 'Div Yield %', format: 'percent', align: 'right' },
+  dividend_yield: { label: 'Div %', format: 'percent', align: 'right' },
   free_float: { label: 'Free Float', format: 'compact', align: 'right' },
-  annualized_volatility_pct: { label: 'Volatility %', format: 'percent', align: 'right' },
+  annualized_volatility_pct: { label: 'Vol %', format: 'percent', align: 'right' },
   '52w_high': { label: '52W High', format: 'price', align: 'right' },
   '52w_low': { label: '52W Low', format: 'price', align: 'right' },
   distance_from_high_pct: { label: 'vs 52W High', format: 'percent', align: 'right' },
@@ -79,7 +85,7 @@ const KNOWN_LABELS: Record<string, Partial<TableColumn>> = {
   first_date: { label: 'First Date', align: 'left' },
   latest_date: { label: 'Latest Date', align: 'left' },
   anomaly_rows: { label: 'Flagged Bars', format: 'integer', align: 'right' },
-  traded_today: { label: 'Traded Today', format: 'boolean', align: 'left' },
+  traded_today: { label: 'Active', format: 'boolean', align: 'left' },
   date: { label: 'Date', align: 'left' },
 };
 
@@ -137,9 +143,13 @@ export function DataTable<T extends object>({
   defaultSortDir = 'desc',
   emptyMessage = 'No rows match this selection.',
   headerActions,
+  isLoading = false,
+  error = null,
+  onRetry,
+  framed = false,
 }: DataTableProps<T>) {
   const rows = rawRows as Array<Record<string, unknown>>;
-  const { hasInCompare, toggleCompare } = useAppState();
+  const { hasInCompare, toggleCompare, setCompareDrawerOpen } = useAppState();
   const columns = useMemo(() => providedColumns || inferColumns(rows), [providedColumns, rows]);
 
   const [search, setSearch] = useState('');
@@ -251,9 +261,8 @@ export function DataTable<T extends object>({
     }
   };
 
-  const hasActiveFilter = Boolean(
-    search.trim() || (filterCol && (isNumericFilterCol ? filterNum !== '' : filterText.trim() !== ''))
-  );
+  const hasColumnFilter = Boolean(filterCol && (isNumericFilterCol ? filterNum !== '' : filterText.trim() !== ''));
+  const hasActiveFilter = Boolean(search.trim() || hasColumnFilter);
 
   const clearAllFilters = () => {
     setSearch('');
@@ -278,23 +287,57 @@ export function DataTable<T extends object>({
         ? 'sector_name'
         : 'sector');
 
+  const selectedInTableCount = useMemo(() => {
+    if (!resolvedCompareKind) return 0;
+    let count = 0;
+    for (const r of filtered) {
+      const val = r[resolvedCompareKey];
+      if (val != null && hasInCompare(resolvedCompareKind, String(val))) count += 1;
+    }
+    return count;
+  }, [filtered, resolvedCompareKind, resolvedCompareKey, hasInCompare]);
+
   return (
-    <div className="terminal-panel overflow-visible">
-      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 border-b border-[var(--border)]">
+    <div
+      className={
+        framed
+          ? 'terminal-panel overflow-visible'
+          : 'border-t border-[var(--border)] pt-3 overflow-visible'
+      }
+    >
+      <div
+        className={`flex flex-wrap items-center justify-between gap-3 ${
+          framed ? 'px-4 py-3 border-b border-[var(--border)]' : 'pb-3'
+        }`}
+      >
         <div className="min-w-0">
-          {title && <h3 className="text-[14px] font-semibold text-[var(--ink)]">{title}</h3>}
-          <p className="text-[12px] text-muted tabular-nums">
+          {title && (
+            <h3 className="text-[14px] font-semibold tracking-[-0.01em] text-[var(--ink)]">{title}</h3>
+          )}
+          <p className="text-[12px] text-muted tabular-nums mt-0.5">
             {subtitle ? `${subtitle} · ` : ''}
             <span className="text-[var(--ink)] font-medium">{filtered.length.toLocaleString()}</span>{' '}
             {filtered.length === 1 ? 'row' : 'rows'}
             {filtered.length > 0 && ` (${startIdx + 1}–${Math.min(startIdx + pageSize, filtered.length)})`}
+            {selectedInTableCount > 0 && (
+              <>
+                {' · '}
+                <button
+                  type="button"
+                  onClick={() => setCompareDrawerOpen(true)}
+                  className="terminal-link text-[12px] cursor-pointer"
+                >
+                  {selectedInTableCount} in compare
+                </button>
+              </>
+            )}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
           {headerActions}
           <div className="relative">
-            <Search className="w-3.5 h-3.5 text-muted absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <Search className="w-3.5 h-3.5 text-muted absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               value={search}
@@ -302,8 +345,9 @@ export function DataTable<T extends object>({
                 setSearch(e.target.value);
                 setPage(1);
               }}
-              placeholder="Search table…"
-              className="terminal-input h-7 w-36 sm:w-44 pl-7 pr-6 text-[13px]"
+              placeholder="Filter rows…"
+              aria-label="Filter table rows"
+              className="terminal-input h-8 w-36 sm:w-44 pl-8 pr-6 text-[13px]"
             />
             {search && (
               <button
@@ -313,7 +357,7 @@ export function DataTable<T extends object>({
                   setSearch('');
                   setPage(1);
                 }}
-                className="absolute right-1.5 top-1/2 -translate-y-1/2 text-muted hover:text-[var(--ink)] cursor-pointer"
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-muted hover:text-[var(--ink)] cursor-pointer"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -327,8 +371,8 @@ export function DataTable<T extends object>({
                 setShowFilterPicker((v) => !v);
                 setShowColPicker(false);
               }}
-              className={`h-7 inline-flex items-center gap-1 px-2 text-[12px] cursor-pointer ${
-                hasActiveFilter ? 'terminal-btn-primary' : 'terminal-btn'
+              className={`h-8 inline-flex items-center gap-1.5 px-2.5 text-[12px] cursor-pointer ${
+                hasColumnFilter ? 'terminal-btn-primary' : 'terminal-ghost'
               }`}
             >
               <Filter className="w-3.5 h-3.5" />
@@ -355,7 +399,7 @@ export function DataTable<T extends object>({
                     setFilterText('');
                     setPage(1);
                   }}
-                  className="terminal-input w-full h-7 px-2 text-[12px]"
+                  className="terminal-input w-full h-8 px-2 text-[12px]"
                 >
                   <option value="">No column filter</option>
                   {columns.map((c) => (
@@ -372,7 +416,7 @@ export function DataTable<T extends object>({
                         setFilterOp(e.target.value as '≥' | '>' | '=' | '<' | '≤');
                         setPage(1);
                       }}
-                      className="terminal-input w-14 h-7 px-1.5 text-[12px]"
+                      className="terminal-input w-14 h-8 px-1.5 text-[12px]"
                     >
                       {['≥', '>', '=', '<', '≤'].map((op) => (
                         <option key={op} value={op}>
@@ -389,7 +433,7 @@ export function DataTable<T extends object>({
                         setPage(1);
                       }}
                       placeholder="Value…"
-                      className="terminal-input flex-1 h-7 px-2 text-[12px]"
+                      className="terminal-input flex-1 h-8 px-2 text-[12px]"
                     />
                   </div>
                 )}
@@ -402,7 +446,7 @@ export function DataTable<T extends object>({
                       setPage(1);
                     }}
                     placeholder={`Contains in ${filterColMeta?.label || filterCol}…`}
-                    className="terminal-input w-full h-7 px-2 text-[12px]"
+                    className="terminal-input w-full h-8 px-2 text-[12px]"
                   />
                 )}
                 {hasActiveFilter && (
@@ -425,13 +469,13 @@ export function DataTable<T extends object>({
                 setShowColPicker((v) => !v);
                 setShowFilterPicker(false);
               }}
-              className="terminal-btn h-7 inline-flex items-center gap-1 px-2 text-[12px] cursor-pointer"
+              className="terminal-ghost h-8 inline-flex items-center gap-1.5 px-2.5 text-[12px] cursor-pointer"
             >
               <Columns3 className="w-3.5 h-3.5" />
-              Columns
+              <span className="hidden sm:inline">Columns</span>
             </button>
             {showColPicker && (
-              <div className="terminal-panel absolute right-0 top-9 z-30 w-52 max-h-72 overflow-y-auto p-2 space-y-1 bg-[var(--bg)]">
+              <div className="terminal-panel absolute right-0 top-9 z-30 w-52 max-h-72 overflow-y-auto p-2.5 space-y-1 bg-[var(--bg)]">
                 <div className="flex items-center justify-between px-1 pb-1.5 border-b border-[var(--border)]">
                   <span className="text-[12px] font-semibold">Visible columns</span>
                   <button
@@ -480,7 +524,7 @@ export function DataTable<T extends object>({
                 filename
               )
             }
-            className="terminal-btn h-7 inline-flex items-center gap-1 px-2 text-[12px] cursor-pointer"
+            className="terminal-ghost h-8 inline-flex items-center gap-1.5 px-2.5 text-[12px] cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />
             CSV
@@ -488,39 +532,86 @@ export function DataTable<T extends object>({
         </div>
       </div>
 
-      {pagedRows.length === 0 ? (
-        <div className="py-8 text-center text-[13px] text-muted">{emptyMessage}</div>
+      {isLoading ? (
+        <div className="py-3 space-y-2.5">
+          {Array.from({ length: 6 }).map((_, i) => (
+            <div key={i} className="terminal-skeleton h-8 w-full" />
+          ))}
+        </div>
+      ) : error ? (
+        <div className="py-8 flex flex-col items-center justify-center gap-2 text-center text-[13px]">
+          <div className="inline-flex items-center gap-2 text-[var(--ink)] font-medium">
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <span>{error}</span>
+          </div>
+          {onRetry && (
+            <button
+              type="button"
+              onClick={onRetry}
+              className="terminal-btn h-8 px-3 text-[12px] inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              Retry
+            </button>
+          )}
+        </div>
+      ) : pagedRows.length === 0 ? (
+        <div className="py-10 text-center space-y-2">
+          <div className="text-[13px] text-muted">{emptyMessage}</div>
+          {hasActiveFilter && (
+            <button
+              type="button"
+              onClick={clearAllFilters}
+              className="terminal-btn h-7 px-3 text-[12px] cursor-pointer"
+            >
+              Clear filters
+            </button>
+          )}
+        </div>
       ) : (
         <div className="overflow-auto max-h-[68vh]">
           <table className="terminal-table">
             <thead>
               <tr>
                 {resolvedCompareKind && (
-                  <th className="w-9 text-center">Cmp</th>
+                  <th className="w-9 text-center">
+                    <span className="sr-only">Compare</span>
+                  </th>
                 )}
                 {visibleColumns.map((col, colIdx) => {
                   const activeSort = sortKey === col.key;
                   const isSticky = colIdx === 0;
+                  const ariaSort: 'ascending' | 'descending' | 'none' = activeSort
+                    ? sortDir === 'asc'
+                      ? 'ascending'
+                      : 'descending'
+                    : 'none';
                   return (
                     <th
                       key={col.key}
-                      onClick={() => toggleSort(col.key)}
-                      className={`select-none cursor-pointer hover:text-[var(--ink)] ${
-                        col.align === 'right' ? 'text-right' : 'text-left'
-                      } ${isSticky ? 'sticky-col border-r border-[var(--border)]' : ''}`}
+                      aria-sort={ariaSort}
+                      className={`${col.align === 'right' ? 'text-right' : 'text-left'} ${
+                        isSticky ? 'sticky-col border-r border-[var(--border-subtle)]' : ''
+                      }`}
                     >
-                      <span className={`inline-flex items-center gap-1 ${col.align === 'right' ? 'justify-end' : ''}`}>
-                        {col.label}
+                      <button
+                        type="button"
+                        onClick={() => toggleSort(col.key)}
+                        className={`inline-flex items-center gap-1 select-none cursor-pointer transition-colors hover:text-[var(--ink)] ${
+                          activeSort ? 'text-[var(--ink)]' : ''
+                        } ${col.align === 'right' ? 'ml-auto justify-end' : ''}`}
+                      >
+                        <span>{col.label}</span>
                         {activeSort ? (
                           sortDir === 'asc' ? (
-                            <ArrowUp className="w-3 h-3 text-[var(--ink)]" />
+                            <ArrowUp className="w-3 h-3 text-[var(--ink)]" aria-hidden />
                           ) : (
-                            <ArrowDown className="w-3 h-3 text-[var(--ink)]" />
+                            <ArrowDown className="w-3 h-3 text-[var(--ink)]" aria-hidden />
                           )
                         ) : (
-                          <ArrowUpDown className="w-3 h-3 opacity-30" />
+                          <ArrowUpDown className="w-3 h-3 opacity-25" aria-hidden />
                         )}
-                      </span>
+                      </button>
                     </th>
                   );
                 })}
@@ -537,17 +628,24 @@ export function DataTable<T extends object>({
                     ? hasInCompare(resolvedCompareKind, compareVal)
                     : false;
                 return (
-                  <tr key={`${compareVal || idx}-${startIdx + idx}`} data-selected={inCompare ? 'true' : undefined}>
+                  <tr
+                    key={`${compareVal || idx}-${startIdx + idx}`}
+                    data-selected={inCompare ? 'true' : undefined}
+                  >
                     {resolvedCompareKind && (
                       <td className="text-center">
                         {compareVal ? (
                           <button
                             type="button"
                             onClick={() => toggleCompare(resolvedCompareKind, compareVal)}
-                            aria-label={inCompare ? `Remove ${compareVal} from Compare` : `Add ${compareVal} to Compare`}
+                            aria-label={
+                              inCompare
+                                ? `Remove ${compareVal} from Compare`
+                                : `Add ${compareVal} to Compare`
+                            }
                             title={inCompare ? 'Remove from Compare' : 'Add to Compare'}
                             className={`w-6 h-6 inline-flex items-center justify-center cursor-pointer ${
-                              inCompare ? 'terminal-btn-primary' : 'terminal-btn'
+                              inCompare ? 'terminal-btn-primary' : 'terminal-ghost'
                             }`}
                           >
                             {inCompare ? <Check className="w-3 h-3" /> : <Plus className="w-3 h-3" />}
@@ -560,7 +658,7 @@ export function DataTable<T extends object>({
                       const formatted = formatCell(raw, col);
                       const isPct = col.format === 'percent';
                       const isSticky = colIdx === 0;
-                      const stickyCls = isSticky ? 'sticky-col border-r border-[var(--border)]' : '';
+                      const stickyCls = isSticky ? 'sticky-col border-r border-[var(--border-subtle)]' : '';
 
                       if (col.linkType === 'stock' && raw) {
                         const sym = String(raw);
@@ -589,9 +687,9 @@ export function DataTable<T extends object>({
                       return (
                         <td
                           key={col.key}
-                          className={`${col.align === 'right' ? 'text-right tabular-nums' : 'max-w-[260px] truncate'} ${
-                            isPct ? pctColorClass(raw) : ''
-                          } ${stickyCls}`}
+                          className={`${
+                            col.align === 'right' ? 'text-right tabular-nums' : 'max-w-[260px] truncate'
+                          } ${isPct ? pctColorClass(raw) : ''} ${stickyCls}`}
                           title={col.format === 'pkr_compact' && raw != null ? fmtNumber(raw, 0) : formatted}
                         >
                           {formatted}
@@ -606,12 +704,17 @@ export function DataTable<T extends object>({
         </div>
       )}
 
-      {filtered.length > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-t border-[var(--border)] text-[12px] text-muted">
+      {!isLoading && !error && filtered.length > 0 && (
+        <div
+          className={`flex flex-wrap items-center justify-between gap-2 text-[12px] text-muted border-t border-[var(--border-subtle)] ${
+            framed ? 'px-4 py-2.5' : 'pt-2.5'
+          }`}
+        >
           <div className="flex items-center gap-2">
             <span>Rows</span>
             <select
               value={pageSize}
+              aria-label="Rows per page"
               onChange={(e) => {
                 setPageSize(Number(e.target.value));
                 setPage(1);
@@ -630,7 +733,7 @@ export function DataTable<T extends object>({
               type="button"
               disabled={safePage <= 1}
               onClick={() => setPage((p) => Math.max(1, p - 1))}
-              className="terminal-btn h-7 px-2 text-[12px] cursor-pointer"
+              className="terminal-ghost h-7 px-2.5 text-[12px] cursor-pointer"
             >
               Prev
             </button>
@@ -641,7 +744,7 @@ export function DataTable<T extends object>({
               type="button"
               disabled={safePage >= pageCount}
               onClick={() => setPage((p) => Math.min(pageCount, p + 1))}
-              className="terminal-btn h-7 px-2 text-[12px] cursor-pointer"
+              className="terminal-ghost h-7 px-2.5 text-[12px] cursor-pointer"
             >
               Next
             </button>

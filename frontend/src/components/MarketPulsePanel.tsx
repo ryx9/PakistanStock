@@ -138,8 +138,8 @@ export function MarketPulsePanel({ symbol }: MarketPulsePanelProps) {
   const rotationSectors = radar?.sector_rotation?.sectors || [];
 
   return (
-    <section className="terminal-panel overflow-hidden">
-      <div className="flex flex-wrap items-center justify-between gap-2 px-4 border-b border-[var(--border)]">
+    <section className="border-t border-[var(--border)] pt-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)]">
         <div className="flex items-center overflow-x-auto">
           {(
             [
@@ -152,7 +152,7 @@ export function MarketPulsePanel({ symbol }: MarketPulsePanelProps) {
               key={id}
               type="button"
               onClick={() => setTab(id)}
-              className={`h-10 px-3 text-[13px] border-b-2 cursor-pointer whitespace-nowrap ${
+              className={`h-10 px-3 first:pl-0 text-[13px] border-b-2 cursor-pointer whitespace-nowrap transition-colors ${
                 tab === id
                   ? 'border-[var(--ink)] text-[var(--ink)] font-semibold'
                   : 'border-transparent text-[var(--ink-muted)] hover:text-[var(--ink)]'
@@ -174,7 +174,7 @@ export function MarketPulsePanel({ symbol }: MarketPulsePanelProps) {
             type="button"
             disabled={refreshMutation.isPending}
             onClick={() => refreshMutation.mutate()}
-            className="terminal-btn h-7 px-2.5 text-[12px] inline-flex items-center gap-1.5 cursor-pointer"
+            className="terminal-ghost h-7 px-2.5 text-[12px] inline-flex items-center gap-1.5 cursor-pointer"
           >
             <RefreshCw className={`w-3 h-3 ${refreshMutation.isPending ? 'animate-spin' : ''}`} />
             Refresh Feeds
@@ -182,9 +182,13 @@ export function MarketPulsePanel({ symbol }: MarketPulsePanelProps) {
         </div>
       </div>
 
-      <div className="p-4">
+      <div className="pt-3">
         {radarQuery.isLoading ? (
-          <div className="text-[13px] text-[var(--ink-muted)] py-4">Scanning PSX tape, setups, and news feeds…</div>
+          <div className="space-y-2.5 py-2">
+            {Array.from({ length: 4 }).map((_, i) => (
+              <div key={i} className="terminal-skeleton h-8 w-full" />
+            ))}
+          </div>
         ) : radarQuery.isError ? (
           <div className="flex items-center gap-2 text-[13px]">
             <AlertTriangle className="w-4 h-4 shrink-0" />
@@ -196,7 +200,7 @@ export function MarketPulsePanel({ symbol }: MarketPulsePanelProps) {
               No tape anomalies, actionable setups, or pending corporate actions detected right now.
             </div>
           ) : (
-            <div className="divide-y divide-[var(--border)] max-h-[340px] overflow-y-auto pr-1">
+            <div className="divide-y divide-[var(--border-subtle)] max-h-[340px] overflow-y-auto pr-1">
               {notices.slice(0, 18).map((n, idx) => (
                 <div key={`${n.kind}-${n.symbol || idx}-${idx}`} className="py-2 flex flex-wrap items-start justify-between gap-2 text-[13px]">
                   <div className="min-w-0 flex-1 space-y-0.5">
@@ -259,7 +263,7 @@ export function MarketPulsePanel({ symbol }: MarketPulsePanelProps) {
                 No headlines match this filter yet. Click Refresh Feeds to pull Business Recorder, Dawn, and Tribune RSS.
               </div>
             ) : (
-              <div className="divide-y divide-[var(--border)] max-h-[340px] overflow-y-auto pr-1">
+              <div className="divide-y divide-[var(--border-subtle)] max-h-[340px] overflow-y-auto pr-1">
                 {filteredNews.slice(0, 20).map((item) => (
                   <article key={item.id} className="py-2.5 space-y-1">
                     <div className="flex items-start justify-between gap-3">

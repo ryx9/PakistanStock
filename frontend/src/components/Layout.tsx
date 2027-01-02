@@ -206,17 +206,17 @@ export function Layout({ children }: { children: React.ReactNode }) {
     <div className="min-h-screen flex bg-[var(--bg)] text-[var(--ink)]">
       {/* Desktop Collapsible Sidebar */}
       <aside
-        className={`hidden md:flex flex-col shrink-0 sticky top-0 h-screen border-r border-[var(--border)] bg-[var(--bg)] select-none ${
-          sidebarCollapsed ? 'w-[56px]' : 'w-[208px]'
+        className={`hidden md:flex flex-col shrink-0 sticky top-0 h-screen border-r border-[var(--border)] bg-[var(--bg)] select-none transition-[width] duration-150 ${
+          sidebarCollapsed ? 'w-[56px]' : 'w-[204px]'
         }`}
       >
         <div
-          className={`h-12 flex items-center border-b border-[var(--border)] shrink-0 ${
-            sidebarCollapsed ? 'justify-center px-2' : 'justify-between px-3'
+          className={`h-13 flex items-center border-b border-[var(--border)] shrink-0 ${
+            sidebarCollapsed ? 'justify-center px-2' : 'justify-between px-4'
           }`}
         >
           {!sidebarCollapsed && (
-            <NavLink to="/" className="text-[13px] font-bold tracking-tight text-[var(--ink)] truncate">
+            <NavLink to="/" className="text-[13px] font-semibold tracking-tight text-[var(--ink)] truncate">
               PSX Terminal
             </NavLink>
           )}
@@ -225,21 +225,21 @@ export function Layout({ children }: { children: React.ReactNode }) {
             onClick={() => setSidebarCollapsed((c) => !c)}
             title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
             aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            className="w-7 h-7 inline-flex items-center justify-center rounded text-[var(--ink-muted)] hover:text-[var(--ink)] hover:bg-[var(--surface-hover)] cursor-pointer"
+            className="terminal-ghost w-7 h-7 inline-flex items-center justify-center cursor-pointer"
           >
             {sidebarCollapsed ? <PanelLeftOpen className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
           </button>
         </div>
 
-        <nav aria-label="Primary navigation" className="flex-1 overflow-y-auto py-2">
+        <nav aria-label="Primary navigation" className="flex-1 overflow-y-auto py-3">
           {NAV_GROUPS.map((group) => (
-            <div key={group.title} className="mb-3">
+            <div key={group.title} className="mb-4">
               {!sidebarCollapsed && (
-                <div className="px-3 pb-1 text-[11px] font-medium uppercase tracking-wider text-[var(--ink-muted)]">
+                <div className="px-4 pb-1.5 text-[10px] font-medium uppercase tracking-[0.07em] text-[var(--ink-muted)]">
                   {group.title}
                 </div>
               )}
-              <div className="flex flex-col">
+              <div className="flex flex-col gap-0.5">
                 {group.items.map((item) => {
                   const Icon = item.icon;
                   const active = isRouteActive(item);
@@ -249,11 +249,11 @@ export function Layout({ children }: { children: React.ReactNode }) {
                       to={item.to}
                       end={item.end}
                       title={sidebarCollapsed ? item.label : undefined}
-                      className={`h-8 flex items-center gap-2.5 text-[13px] border-l-2 whitespace-nowrap ${
-                        sidebarCollapsed ? 'justify-center px-0' : 'px-3'
+                      className={`h-8 flex items-center gap-2.5 text-[13px] border-l-2 whitespace-nowrap transition-colors ${
+                        sidebarCollapsed ? 'justify-center px-0' : 'px-3.5'
                       } ${
                         active
-                          ? 'border-[var(--ink)] text-[var(--ink)] font-semibold bg-[var(--surface-hover)]'
+                          ? 'border-[var(--ink)] text-[var(--ink)] font-semibold'
                           : 'border-transparent text-[var(--ink-muted)] font-normal hover:text-[var(--ink)] hover:bg-[var(--surface-hover)]'
                       }`}
                     >
@@ -268,13 +268,13 @@ export function Layout({ children }: { children: React.ReactNode }) {
         </nav>
 
         {/* Docked Compare & AI Triggers */}
-        <div className="border-t border-[var(--border)] py-2 flex flex-col shrink-0">
+        <div className="border-t border-[var(--border)] py-2.5 flex flex-col gap-0.5 shrink-0">
           <button
             type="button"
             onClick={() => setCompareDrawerOpen(true)}
             title="Compare tray"
-            className={`h-8 flex items-center gap-2.5 text-[13px] cursor-pointer text-[var(--ink-muted)] hover:text-[var(--ink)] hover:bg-[var(--surface-hover)] ${
-              sidebarCollapsed ? 'justify-center px-0' : 'justify-between px-3'
+            className={`h-8 flex items-center gap-2.5 text-[13px] cursor-pointer text-[var(--ink-muted)] hover:text-[var(--ink)] hover:bg-[var(--surface-hover)] transition-colors ${
+              sidebarCollapsed ? 'justify-center px-0' : 'justify-between px-4'
             }`}
           >
             <span className="flex items-center gap-2.5 min-w-0">
@@ -289,13 +289,13 @@ export function Layout({ children }: { children: React.ReactNode }) {
           <button
             type="button"
             onClick={() => setAiDrawerOpen(true)}
-            title="AI Analyst (runs only when sent)"
-            className={`h-8 flex items-center gap-2.5 text-[13px] cursor-pointer text-[var(--ink-muted)] hover:text-[var(--ink)] hover:bg-[var(--surface-hover)] ${
-              sidebarCollapsed ? 'justify-center px-0' : 'px-3'
+            title="AI Research Agent (runs only when sent)"
+            className={`h-8 flex items-center gap-2.5 text-[13px] cursor-pointer text-[var(--ink-muted)] hover:text-[var(--ink)] hover:bg-[var(--surface-hover)] transition-colors ${
+              sidebarCollapsed ? 'justify-center px-0' : 'px-4'
             }`}
           >
             <MessageSquare className="w-4 h-4 shrink-0" />
-            {!sidebarCollapsed && <span className="truncate">AI Analyst</span>}
+            {!sidebarCollapsed && <span className="truncate">AI Agent</span>}
           </button>
         </div>
       </aside>
@@ -304,8 +304,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
       <div className="flex-1 min-w-0 flex flex-col">
         {/* Compact Top Bar */}
         <header className="sticky top-0 z-30 border-b border-[var(--border)] bg-[var(--bg)]">
-          <div className="px-3 sm:px-5 h-12 flex items-center justify-between gap-2">
-            <h1 className="text-[20px] font-semibold tracking-tight text-[var(--ink)] truncate leading-none">
+          <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 h-13 flex items-center justify-between gap-3">
+            <h1 className="text-[18px] font-semibold tracking-[-0.015em] text-[var(--ink)] truncate leading-none">
               {pageTitle}
             </h1>
 
@@ -314,7 +314,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
                 type="button"
                 onClick={() => setCommandPaletteOpen(true)}
                 aria-label="Search tickers or sectors"
-                className="terminal-btn h-8 px-2.5 text-[13px] text-[var(--ink-muted)] hover:text-[var(--ink)] inline-flex items-center gap-2"
+                className="terminal-btn h-8 px-2.5 text-[13px] text-[var(--ink-muted)] hover:text-[var(--ink)] inline-flex items-center gap-2 cursor-pointer"
               >
                 <Search className="w-3.5 h-3.5 shrink-0" />
                 <span className="hidden lg:inline">Search ticker…</span>
@@ -324,7 +324,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
               </button>
 
               <span
-                className="hidden xl:inline text-[12px] text-[var(--ink-muted)] tabular-nums whitespace-nowrap px-1"
+                className="hidden xl:inline text-[12px] text-[var(--ink-muted)] tabular-nums whitespace-nowrap px-1.5"
                 title={`Last updated: ${freshnessLabel}`}
               >
                 {health.data?.worker_alive ? 'Live · ' : ''}
@@ -337,7 +337,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
                 onClick={triggerSnapshotRefresh}
                 title={`Refresh market snapshot (As of ${freshnessLabel})`}
                 aria-label="Refresh market snapshot"
-                className="terminal-btn h-8 px-2.5 text-[13px] inline-flex items-center gap-1.5 disabled:opacity-50"
+                className="terminal-ghost h-8 px-2.5 text-[13px] inline-flex items-center gap-1.5 cursor-pointer"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
                 <span className="hidden lg:inline">Refresh</span>
@@ -376,66 +376,68 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
           {/* Conditional Range Strip — rendered only on routes that consume range */}
           {showRangeControls && (
-            <div className="hidden md:flex flex-wrap items-center justify-between gap-2 px-5 py-1.5 border-t border-[var(--border)] text-[12px]">
-              <div className="flex flex-wrap items-center gap-1">
-                <span className="text-[var(--ink-muted)] mr-1 uppercase tracking-wider text-[11px]">Range</span>
-                {RANGE_OPTIONS.map((opt) => (
+            <div className="hidden md:block border-t border-[var(--border-subtle)]">
+              <div className="max-w-[1440px] mx-auto flex flex-wrap items-center justify-between gap-2 px-4 sm:px-6 lg:px-8 py-1.5 text-[12px]">
+                <div className="flex flex-wrap items-center gap-1">
+                  <span className="text-[var(--ink-muted)] mr-1.5 uppercase tracking-[0.06em] text-[10px] font-medium">Range</span>
+                  {RANGE_OPTIONS.map((opt) => (
+                    <button
+                      key={opt}
+                      type="button"
+                      onClick={() => setRange(opt)}
+                      className={`h-6 px-2 rounded cursor-pointer border text-[12px] tabular-nums transition-colors ${
+                        range === opt
+                          ? 'border-[var(--ink)] bg-[var(--ink)] text-[var(--bg)] font-medium'
+                          : 'border-transparent text-[var(--ink-muted)] hover:text-[var(--ink)] hover:bg-[var(--surface-hover)]'
+                      }`}
+                    >
+                      {opt}
+                    </button>
+                  ))}
+                  {range === 'Custom' && (
+                    <div className="flex items-center gap-1 ml-2">
+                      <input
+                        type="date"
+                        value={customStart}
+                        onChange={(e) => setCustomDates(e.target.value, customEnd)}
+                        className="terminal-input h-6 px-1.5 text-[12px] tabular-nums"
+                      />
+                      <span className="text-[var(--ink-muted)]">–</span>
+                      <input
+                        type="date"
+                        value={customEnd}
+                        onChange={(e) => setCustomDates(customStart, e.target.value)}
+                        className="terminal-input h-6 px-1.5 text-[12px] tabular-nums"
+                      />
+                    </div>
+                  )}
                   <button
-                    key={opt}
                     type="button"
-                    onClick={() => setRange(opt)}
-                    className={`h-6 px-2 rounded cursor-pointer border text-[12px] tabular-nums ${
-                      range === opt
-                        ? 'border-[var(--ink)] bg-[var(--ink)] text-[var(--bg)] font-medium'
+                    onClick={() => setSyncRanges(!syncRanges)}
+                    title="Keep the same date range when switching workspaces"
+                    aria-pressed={syncRanges}
+                    className={`ml-2 h-6 px-2 rounded inline-flex items-center gap-1 border cursor-pointer text-[12px] transition-colors ${
+                      syncRanges
+                        ? 'border-[var(--ink)] text-[var(--ink)] font-medium'
                         : 'border-transparent text-[var(--ink-muted)] hover:text-[var(--ink)] hover:bg-[var(--surface-hover)]'
                     }`}
                   >
-                    {opt}
+                    <Link2 className="w-3 h-3" />
+                    Sync ranges
                   </button>
-                ))}
-                {range === 'Custom' && (
-                  <div className="flex items-center gap-1 ml-2">
-                    <input
-                      type="date"
-                      value={customStart}
-                      onChange={(e) => setCustomDates(e.target.value, customEnd)}
-                      className="terminal-input h-6 px-1.5 text-[12px] tabular-nums"
-                    />
-                    <span className="text-[var(--ink-muted)]">–</span>
-                    <input
-                      type="date"
-                      value={customEnd}
-                      onChange={(e) => setCustomDates(customStart, e.target.value)}
-                      className="terminal-input h-6 px-1.5 text-[12px] tabular-nums"
-                    />
-                  </div>
-                )}
-                <button
-                  type="button"
-                  onClick={() => setSyncRanges(!syncRanges)}
-                  title="Keep the same date range when switching workspaces"
-                  aria-pressed={syncRanges}
-                  className={`ml-2 h-6 px-2 rounded inline-flex items-center gap-1 border cursor-pointer text-[12px] ${
-                    syncRanges
-                      ? 'border-[var(--ink)] text-[var(--ink)] font-medium'
-                      : 'border-[var(--border)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
-                  }`}
-                >
-                  <Link2 className="w-3 h-3" />
-                  Sync ranges
-                </button>
+                </div>
+                <span className="xl:hidden text-[12px] text-[var(--ink-muted)] tabular-nums">
+                  As of {freshnessLabel}
+                </span>
               </div>
-              <span className="xl:hidden text-[12px] text-[var(--ink-muted)] tabular-nums">
-                As of {freshnessLabel}
-              </span>
             </div>
           )}
         </header>
 
         {/* Snapshot Refresh Status Banner */}
         {refreshBanner.status !== 'idle' && (
-          <div className="px-3 sm:px-5 pt-3">
-            <div className="flex items-center justify-between gap-3 rounded border border-[var(--border)] bg-[var(--surface-hover)] px-3 py-2 text-[13px] text-[var(--ink)]">
+          <div className="max-w-[1440px] w-full mx-auto px-4 sm:px-6 lg:px-8 pt-4">
+            <div className="flex items-center justify-between gap-3 rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-3.5 py-2 text-[13px] text-[var(--ink)]">
               <span className="inline-flex items-center gap-2 min-w-0">
                 {refreshBanner.status === 'error' || refreshBanner.status === 'timeout' ? (
                   <AlertTriangle className="w-4 h-4 shrink-0" />
@@ -459,7 +461,9 @@ export function Layout({ children }: { children: React.ReactNode }) {
         )}
 
         {/* Main Workspace Container */}
-        <main className="flex-1 min-w-0 w-full px-3 sm:px-5 py-4 pb-20 md:pb-6">{children}</main>
+        <main className="flex-1 min-w-0 w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-6 pb-20 md:pb-10">
+          {children}
+        </main>
       </div>
 
       {/* Mobile Bottom Navigation Bar */}
